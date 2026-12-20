@@ -11,7 +11,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs::File,
-    io::Read,
     net::IpAddr,
     os::fd::AsRawFd,
     os::unix::fs::MetadataExt,
@@ -665,6 +664,7 @@ impl Executable {
     #[cfg(target_os = "linux")]
     fn open(path: &Path, pin: &str) -> Result<Self> {
         use rustix::fs::{MemfdFlags, Mode, SealFlags, fchmod, fcntl_add_seals, memfd_create};
+        use std::io::Read;
 
         const LIMIT: u64 = 256 * 1024 * 1024;
         let path = OwnerFile::new(path)?;

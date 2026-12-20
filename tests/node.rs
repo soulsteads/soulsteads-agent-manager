@@ -7,8 +7,16 @@ use std::{
     process::{Command, Stdio},
 };
 
+fn private_policy_dir() -> tempfile::TempDir {
+    // Docker's policy reader requires an owner-only parent, independent of the runner's umask.
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 fn node(config: &str, request: Value) -> Option<Value> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_policy_dir();
     let file = dir.path().canonicalize().unwrap().join("node.toml");
     fs::write(&file, config).unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
@@ -149,7 +157,7 @@ fn docker_is_opt_in_and_its_policy_grants_are_exact() {
 
 #[test]
 fn docker_refuses_a_policy_writable_by_other_accounts() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_policy_dir();
     let file = dir.path().canonicalize().unwrap().join("node.toml");
     fs::write(&file, "id='local'\n[[resource]]\nid='console'\nkind='manager'\nport=7810\n[docker]\nobserve=true\nsocket='/nonexistent-operator-fixture/engine.sock'\n").unwrap();
     let request = json!({"op":"docker","node":"local","request":{"kind":"inventory"}});
