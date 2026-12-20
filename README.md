@@ -13,15 +13,23 @@ Each machine decides what you can see and control. Your agents keep running with
 <a id="start-the-web-console"></a>
 ## Quickstart
 
-On macOS or Linux, run this from a trusted checkout:
+**Bash** sets up Manager and starts your private web console. Run this on Linux or macOS as your own user:
 
-```sh
-bash install.sh
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-The [installer](docs/service.md#first-install) builds the app and starts a private user service. [Sign in](docs/service.md#first-sign-in) and [add your first Hermes profile](docs/service.md#add-your-first-profile).
+Open the printed address and use the key from the private file it points to. [First sign-in](docs/service.md#first-sign-in) · [System requirements](docs/service.md#first-install)
 
-[Install with Homebrew](docs/service.md#homebrew-macos-and-linux) · [All guides](docs/guide.md)
+**Homebrew** installs the CLI without starting a service:
+
+```sh
+brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git
+brew trust --formula soulsteads/manager/soulsteads-agent-manager
+brew install soulsteads/manager/soulsteads-agent-manager
+```
+
+[Start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux) · [All guides](docs/guide.md)
 
 ## Guides
 

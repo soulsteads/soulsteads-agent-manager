@@ -4,13 +4,13 @@
 
 ## First install
 
-With Git and SSH read access to the repository, clone `main` and run the installer:
+On Linux or macOS, stream the installer as your own user (no `sudo`):
 
-```sh
-git clone --depth 1 --branch main git@github.com:soulsteads/soulsteads-agent-manager.git && bash soulsteads-agent-manager/install.sh
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-Already cloned? Run `bash install.sh` from a trusted checkout as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.
+This installs a checksum-pinned release without compiling. Supported release architectures are x86-64 and ARM64; Linux archives require glibc 2.39 or later. The script includes its license and dependency notices in the private installation directory. For a checkout build instead, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.
 
 - **Linux:** requires a running systemd user manager. Installs `soulsteads-agent-manager.service` under `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`. The installer checks that this directory is in the running user manager’s unit search path before writing files. If that check fails, make sure your shell and the user manager agree on `XDG_CONFIG_HOME`. After writing the unit, the installer refuses to enable or start it if systemd reports any drop-ins or cannot confirm that none apply. It leaves the unit, state and overrides intact for review. On success the service starts now and when the user manager starts. The installer does not enable lingering.
 - **macOS:** run from a logged-in desktop session. Installs `~/Library/LaunchAgents/com.soulsteads.agent-manager.plist` and loads it into your GUI session. It starts again at login. This runs Manager itself; it does not grant Manager control of other LaunchAgents.
@@ -21,14 +21,15 @@ For a release archive or Debian package, follow the [packaged install guide](pac
 
 ### Homebrew (macOS and Linux)
 
-Prefer just the CLI? With SSH access to this private repository, review the [formula](../Formula/soulsteads-agent-manager.rb), then build from `main`:
+Prefer just the CLI? Review the [formula](../Formula/soulsteads-agent-manager.rb), then install the checksummed release:
 
 ```sh
-brew tap soulsteads/manager git@github.com:soulsteads/soulsteads-agent-manager.git
-brew install --HEAD soulsteads/manager/soulsteads-agent-manager
+brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git
+brew trust --formula soulsteads/manager/soulsteads-agent-manager
+brew install soulsteads/manager/soulsteads-agent-manager
 ```
 
-If Homebrew asks for trust, use `brew trust --formula soulsteads/manager/soulsteads-agent-manager` and repeat the install. Homebrew does not start a service. Run `soulsteads-agent-manager --help` to explore the CLI.
+The trust step is for Homebrew 6 and later. Homebrew does not start a service. Run `soulsteads-agent-manager --help` to explore the CLI.
 
 To start the service without a source checkout:
 
@@ -38,7 +39,7 @@ brew_prefix="$(brew --prefix soulsteads/manager/soulsteads-agent-manager)" &&
     --binary "$brew_prefix/bin/soulsteads-agent-manager"
 ```
 
-To update the CLI, run `brew upgrade --fetch-HEAD soulsteads/manager/soulsteads-agent-manager`. For an existing service, follow the [binary upgrade instructions](#existing-or-incomplete-installation) separately.
+To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager`. For an existing service, follow the [binary upgrade instructions](#existing-or-incomplete-installation) separately.
 
 ## First sign-in
 

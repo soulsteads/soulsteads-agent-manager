@@ -34,3 +34,37 @@ jobs:
       - run: python3 tests/fleet.py
       - run: python3 tests/install.py
       - run: target/debug/soulsteads-agent-manager --version
+
+  install-entry-points:
+    name: Homebrew and streamed Bash (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ANALYTICS: 1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Locate Homebrew
+        shell: bash
+        run: |
+          if ! command -v brew >/dev/null; then
+            git clone --quiet --depth 1 https://github.com/Homebrew/brew.git "$RUNNER_TEMP/homebrew"
+            echo "$RUNNER_TEMP/homebrew/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install this revision of the tap
+        run: |
+          git branch install-qualification HEAD
+          tap="$RUNNER_TEMP/manager-tap"
+          git clone --quiet --branch install-qualification "$GITHUB_WORKSPACE" "$tap"
+          brew tap soulsteads/manager "file://$tap"
+          brew trust --formula soulsteads/manager/soulsteads-agent-manager
+          brew install soulsteads/manager/soulsteads-agent-manager
+          brew test soulsteads/manager/soulsteads-agent-manager
+          prefix="$(brew --prefix soulsteads/manager/soulsteads-agent-manager)"
+          MANAGER_BIN="$prefix/bin/soulsteads-agent-manager" python3 tests/install.py --streamed-release

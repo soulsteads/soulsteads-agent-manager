@@ -4,6 +4,7 @@ Never load jobs into the caller's session; use shims for the service managers.
 """
 import json
 import os
+import platform as host_platform
 from pathlib import Path
 
 import signal
@@ -84,7 +85,8 @@ def install_environment(home, platform):
     env.pop('INSTALL_TEST_PROBE_FAILURE', None)
     for command in ('uname', 'launchctl', 'systemctl'):
         file = home / command
-        file.write_text(f'#!/bin/sh\necho {platform}\n' if command == 'uname'
+        file.write_text(f'#!/bin/sh\ncase "$1" in -m) echo {host_platform.machine()} ;; *) echo {platform} ;; esac\n'
+                        if command == 'uname'
                         else f'#!{sys.executable}\n' + SUPERVISOR)
         file.chmod(0o700)
     return env
@@ -343,7 +345,58 @@ def test_relative_checkout_ignores_cdpath():
         print('PASS: relative checkout reaches Cargo in the intended source with CDPATH set')
 
 
+def test_streamed_release():
+    source = (ROOT / 'install.sh').read_bytes()
+    version = '0.2.0'
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        state = home / f'.{NAME}'
+        env = install_environment(home, host_platform.system())
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+
+        def stream(script):
+            return subprocess.run(['/bin/bash', '-s', '--', '--port', str(port)], input=script,
+                                  env=env, cwd=home, capture_output=True, timeout=210)
+
+        assert stream(source.rsplit(b'\ninstall_manager ', 1)[0]).returncode == 0 and not state.exists()
+        curl = home / 'curl'
+        curl.write_text('#!/bin/sh\nfor arg do :; done\nprintf not-the-release > "$arg"\n')
+        curl.chmod(0o700)
+        result = stream(source)
+        assert result.returncode != 0 and b'checksum did not match' in result.stderr, result.stderr
+        assert not state.exists() and not (home / 'pid').exists()
+        curl.unlink()
+
+        try:
+            result = stream(source)
+            assert result.returncode == 0, result.stderr
+            binary = state / 'bin' / NAME
+            assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} {version}'
+            assert (state / 'notices/LICENSE').is_file() and (state / 'notices/dependency-notices').is_dir()
+            key = (state / 'key').read_text().strip()
+            assert len(key) == 64 and key.encode() not in result.stdout + result.stderr
+            assert (state / 'key').stat().st_mode & 0o777 == 0o600
+            url = f'http://127.0.0.1:{port}'
+            assert (url + '/').encode() in result.stdout
+            req = urllib.request.Request(url + '/api/fleet', headers={'Authorization': 'Bearer ' + key})
+            client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with client.open(req, timeout=4) as response:
+                fleet = json.load(response)
+            assert len(fleet) == 1 and fleet[0]['online']
+            assert stream(source).returncode != 0
+            assert (state / 'key').read_text().strip() == key
+        finally:
+            if (home / 'pid').exists():
+                os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
+        print('PASS: streamed release; partial/corrupt refusal; live sign-in and repeat refusal')
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--streamed-release']:
+        test_streamed_release()
+        sys.exit()
     test_linux_unit_path()
     test_linux_failed_fragment_path_blocks_activation()
     test_linux_drop_ins_block_activation()

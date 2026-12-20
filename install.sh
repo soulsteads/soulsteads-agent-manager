@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # First installation only. Keep the call at EOF so incomplete downloads cannot start setup.
 install_manager() (
+    local script_path=$1
+    shift
     set -euo pipefail
     umask 077
     unset CDPATH
@@ -9,7 +11,8 @@ install_manager() (
         cat <<'HELP'
 Usage: bash install.sh [--port PORT] [--binary /absolute/path/to/soulsteads-agent-manager]
 
-Build this checkout with Cargo or copy an explicitly selected Manager binary.
+Install a verified release when streamed to Bash, build this checkout with
+Cargo, or copy an explicitly selected Manager binary.
 Create private state in ~/.soulsteads-agent-manager and start a per-user service
 on Linux (systemd) or macOS (LaunchAgent). Listens on 127.0.0.1:7810 by default.
 No sudo, agent discovery, remote registration or service control grants.
@@ -69,14 +72,40 @@ HELP
     [[ ! -e $file && ! -L $file ]] || fail "Refusing to replace $file"
     if ( : >/dev/tcp/127.0.0.1/"$port" ) 2>/dev/null; then fail "Port $port is in use; choose --port PORT."; fi
 
+    release=''
     if [[ -z $binary ]]; then
-        command -v cargo >/dev/null || fail 'Install stable Rust or use --binary.'
-        source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-        [[ -f $source_dir/Cargo.lock ]] || fail 'Run install.sh from a complete checkout.'
         build=$(mktemp -d "${TMPDIR:-/tmp}/manager-build.XXXXXXXX")
         trap 'rm -rf -- "$build"' EXIT
-        (cd "$source_dir" && cargo build --release --locked --target-dir "$build" --bin "$name")
-        binary=$build/release/$name
+        if [[ -z $script_path ]]; then
+            # Keep this version and its exact platform digests in sync with the tap.
+            version=0.2.0
+            case "$platform:$(uname -m)" in
+                Linux:aarch64) target=linux-aarch64; digest=52b5c415b0681326f94d2474ae7510d6c6db7727a0e8ad0b68e8d1b47de960f8 ;;
+                Linux:x86_64) target=linux-x86_64; digest=ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511 ;;
+                Darwin:arm64) target=macos-arm64; digest=d1d8066027a811296483696d458a0c98e1b42fdd6aea14ab670b647f0307bce3 ;;
+                Darwin:x86_64) target=macos-x86_64; digest=c5e6e61624dcd4f1ba2a1e711589e8701d6014ec689e936d7a6ee12a1e1a28d6 ;;
+                *) fail 'No release archive for this architecture; build from a checkout.' ;;
+            esac
+            bundle=$name-v$version-$target
+            archive=$build/$bundle.tar.gz
+            curl -q --fail --silent --show-error --location --proto '=https' \
+                --proto-redir '=https' --connect-timeout 15 --max-time 180 \
+                "https://github.com/soulsteads/soulsteads-agent-manager/releases/download/v$version/$bundle.tar.gz" \
+                -o "$archive" || fail 'Could not download the pinned Manager release.'
+            actual=$(openssl dgst -sha256 -r "$archive")
+            [[ ${actual%% *} == "$digest" ]] || fail 'Manager release checksum did not match.'
+            tar -xzf "$archive" -C "$build"
+            release=$build/$bundle
+            binary=$release/bin/$name
+            [[ -f $release/LICENSE && -f $release/NOTICE && -d $release/dependency-notices ]] ||
+                fail 'The release archive is missing its notices.'
+        else
+            command -v cargo >/dev/null || fail 'Install stable Rust or use --binary.'
+            source_dir=$(cd "$(dirname "$script_path")" && pwd -P)
+            [[ -f $source_dir/Cargo.lock ]] || fail 'Run install.sh from a complete checkout.'
+            (cd "$source_dir" && cargo build --release --locked --target-dir "$build" --bin "$name")
+            binary=$build/release/$name
+        fi
     fi
     [[ $binary = /* && -f $binary && -x $binary ]] || fail 'Choose an absolute executable path.'
     [[ $("$binary" --version) == "$name "* ]] || fail 'Expected an Agent Manager binary.'
@@ -85,6 +114,10 @@ HELP
     trap 'printf "Setup incomplete. Inspect %s and %s before retrying. See docs/service.md.\n" "$state" "$file" >&2' ERR
     mkdir "$state/bin"
     install -m 700 "$binary" "$exe"
+    if [[ -n $release ]]; then
+        mkdir "$state/notices"
+        cp -R "$release/LICENSE" "$release/NOTICE" "$release/dependency-notices" "$state/notices/"
+    fi
     openssl rand -hex 32 > "$state/key"
     printf '[[machine]]\nid = "local"\nlocal = "%s/node.toml"\n' "$state" > "$state/fleet.toml"
     printf 'id = "local"\n[[resource]]\nid = "console"\nkind = "manager"\nport = %s\n' "$port" > "$state/node.toml"
@@ -158,4 +191,4 @@ PLIST
     done
     fail "Service not verified. Inspect $file and $state before retrying; see docs/service.md."
 )
-install_manager "$@"
+install_manager "${BASH_SOURCE[0]:-}" "$@"
