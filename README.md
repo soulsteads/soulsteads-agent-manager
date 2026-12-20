@@ -21,6 +21,23 @@ The [installer](docs/service.md#first-install) builds the app and starts a priva
 
 [Install with Homebrew](docs/service.md#homebrew-macos-and-linux) · [All guides](docs/guide.md)
 
+## See Agent Manager in action
+
+Start in **Overview** in Agent inventory to see which machines are reporting and what needs a closer look. Here, one machine is unavailable and another reports a missing router configuration.
+
+![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
+
+<details>
+<summary>See what one agent depends on</summary>
+
+Open an agent to see its registered resources grouped by machine. This example shows the shared chat, board, router and skill registry used by the release-notes agent. These observations aren't a check that the apps are ready.
+
+![The release-notes agent's desktop detail groups five registered resources across studio and lab, and calls out that field-kit could not report its inventory.](assets/screenshots/agent-inventory-dependencies.webp)
+
+</details>
+
+*Screenshots show demo data in Agent inventory.*
+
 ## Guides
 
 - <a id="additional-machines"></a>[Connect another machine over SSH](docs/operations.md#additional-machines)
