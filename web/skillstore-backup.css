@@ -1,0 +1,243 @@
+.skillstore-backup {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  max-inline-size: 62rem;
+  overflow-wrap: anywhere;
+}
+
+.skillstore-backup-header,
+.skillstore-backup-controls,
+.skillstore-backup-actions,
+.skillstore-backup-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skillstore-backup-header {
+  justify-content: space-between;
+}
+
+.skillstore-backup-header h2,
+.skillstore-backup h3 {
+  margin: 0;
+}
+
+.skillstore-backup-header h2 {
+  flex: 1 1 12rem;
+}
+
+.skillstore-backup-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 1px;
+  overflow: clip;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+
+.skillstore-backup-facts > div {
+  min-inline-size: 0;
+  padding: 9px 12px;
+  background: var(--surface);
+}
+
+.skillstore-backup-facts dt,
+.skillstore-backup-field > span {
+  color: var(--muted);
+  font-size: .87rem;
+  font-weight: 600;
+}
+
+.skillstore-backup-facts dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.skillstore-backup-controls {
+  align-items: end;
+}
+
+.skillstore-backup-field {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.skillstore-backup button,
+.skillstore-backup select {
+  min-block-size: 44px;
+}
+
+.skillstore-backup button[aria-disabled="true"] {
+  opacity: .58;
+  cursor: default;
+}
+
+.skillstore-backup-status {
+  margin: 0;
+}
+
+.skillstore-backup-status:empty,
+.skillstore-backup > div:empty {
+  display: none;
+}
+
+.skillstore-backup-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block: 12px 10px;
+}
+
+.skillstore-backup-selection > p {
+  margin: 0;
+}
+
+.skillstore-backup-count {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.skillstore-backup-list {
+  display: grid;
+  gap: 1px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--line);
+}
+
+.skillstore-backup-skill {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 11px 12px;
+  background: var(--surface);
+}
+
+.skillstore-backup-skill.is-selected {
+  background: var(--selected);
+}
+
+.skillstore-backup-item {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.skillstore-backup-item p,
+.skillstore-backup-item small {
+  margin: 3px 0 0;
+}
+
+.skillstore-backup-item-head {
+  gap: 4px 8px;
+}
+
+.skillstore-backup-path {
+  display: block;
+  margin-block-start: 3px;
+}
+
+.skillstore-backup-item details {
+  margin-block-start: 4px;
+}
+
+.skillstore-backup-item summary {
+  width: fit-content;
+  min-block-size: 32px;
+  padding-block: 4px;
+}
+
+.skillstore-backup-pick {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-block-size: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.skillstore-backup-pick input {
+  inline-size: 18px;
+  block-size: 18px;
+  min-block-size: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+
+.skillstore-backup-pick:has(input:disabled) {
+  opacity: .58;
+  cursor: default;
+}
+
+.skillstore-backup-ticket {
+  margin: 8px 0 12px;
+}
+
+.skillstore-backup-ticket strong {
+  color: var(--text);
+}
+
+.skillstore-backup-dialog {
+  max-block-size: calc(100dvh - 24px);
+  max-inline-size: calc(100vw - 24px);
+  padding: clamp(12px, 4vw, 20px);
+}
+
+.skillstore-backup-confirm-names {
+  margin-block: 12px;
+  padding-inline-start: 1.4rem;
+}
+
+.skillstore-backup-dialog .skillstore-backup-actions {
+  justify-content: end;
+}
+
+@media (max-width: 420px) {
+  .skillstore-backup-facts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  }
+
+  .skillstore-backup-skill {
+    padding-inline: 8px;
+  }
+
+  .skillstore-backup-dialog .skillstore-backup-actions > button {
+    flex: 1 1 8rem;
+  }
+}
+
+@media (max-width: 420px) {
+  #main.skillstore-backup-active .page-header {
+    display: flex;
+    align-items: start;
+  }
+
+  #main.skillstore-backup-active .page-header > :first-child {
+    flex-basis: 100%;
+  }
+
+  #main.skillstore-backup-active #tools {
+    display: flex;
+  }
+
+  #shell:has(.skillstore-backup-active) .brand {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

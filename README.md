@@ -26,6 +26,7 @@ The [installer](docs/service.md#first-install) builds the app and starts a priva
 - <a id="additional-machines"></a>[Connect another machine over SSH](docs/operations.md#additional-machines)
 - <a id="node-helper"></a>[Choose which profiles and services to manage](docs/operations.md#node-helper)
 - [Manage API and SSH credentials in Vault](docs/vault.md)
+- [Back up discovered Hermes skills to private Skillstore](docs/skillstore-backup.md)
 - <a id="connect-native-applications"></a>[Open Agent Messaging chat and other apps](docs/operations.md#connect-native-applications)
 - [Import a Hermes profile or back up an Agent Home](docs/recovery.md)
 - <a id="development-checks"></a>[Run development checks](docs/operations.md#development-checks)

@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 const MAX_POLICY: u64 = 1024 * 1024;
 
-fn owner_uid() -> u32 {
+pub(crate) fn owner_uid() -> u32 {
     // SAFETY: geteuid takes no arguments and does not touch Rust memory.
     unsafe { libc::geteuid() }
 }
@@ -94,7 +94,7 @@ impl Location {
 
     fn read(&self) -> Result<(Stat, String)> {
         let file = self.open_policy()?;
-        self.read_file(&file)
+        self.read_file(&file, MAX_POLICY)
     }
 
     fn open_policy(&self) -> Result<File> {
@@ -106,7 +106,7 @@ impl Location {
         )?))
     }
 
-    fn read_file(&self, file: &File) -> Result<(Stat, String)> {
+    fn read_file(&self, file: &File, max: u64) -> Result<(Stat, String)> {
         let stat = fstat(file)?;
         ensure!(
             FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
@@ -116,11 +116,11 @@ impl Location {
             "use a private owner-owned regular policy file without aliases"
         );
         let mut text = String::new();
-        file.take(MAX_POLICY + 1)
+        file.take(max + 1)
             .read_to_string(&mut text)
             .context("read UTF-8 policy")?;
         ensure!(
-            text.len() as u64 <= MAX_POLICY,
+            text.len() as u64 <= max,
             "policy exceeds staging size limit"
         );
         let after = fstat(file)?;
@@ -136,26 +136,84 @@ impl Location {
     }
 }
 
+pub(crate) struct OwnerFile {
+    location: Location,
+}
+
+impl OwnerFile {
+    pub(crate) fn new(path: &Path) -> Result<Self> {
+        Ok(Self {
+            location: Location::physical(path, true)?,
+        })
+    }
+
+    pub(crate) fn read_only(&self) -> Result<File> {
+        self.location.open_policy()
+    }
+
+    pub(crate) fn parent_revision(&self) -> Result<String> {
+        let stat = fstat(&self.location.dir)?;
+        Ok(format!("{}/{}/{}", stat.st_dev, stat.st_ino, stat.st_uid))
+    }
+
+    pub(crate) fn read_text(&self, max: u64) -> Result<String> {
+        let (_, text) = self.location.read_file(&self.read_only()?, max)?;
+        Ok(text)
+    }
+}
+
+pub(crate) struct RetainedPolicy {
+    path: std::path::PathBuf,
+    file: File,
+    stat: Stat,
+    pub(crate) text: String,
+}
+
+impl RetainedPolicy {
+    fn open(path: &Path, lock: Option<bool>) -> Result<Self> {
+        let location = Location::physical(path, true)?;
+        let file = location.open_policy()?;
+        match lock {
+            Some(true) => file.try_lock()?,
+            Some(false) => file.try_lock_shared()?,
+            None => {}
+        }
+        let (stat, text) = location.read_file(&file, MAX_POLICY)?;
+        let retained = Self {
+            path: path.into(),
+            file,
+            stat,
+            text,
+        };
+        retained.recheck()?;
+        Ok(retained)
+    }
+
+    pub(crate) fn backup(path: &Path) -> Result<Self> {
+        Self::open(path, Some(false))
+    }
+
+    pub(crate) fn recheck(&self) -> Result<()> {
+        let active = Location::physical(&self.path, true)?;
+        ensure!(
+            unchanged(&self.stat, &fstat(&self.file)?)
+                && unchanged(
+                    &self.stat,
+                    &statat(&active.dir, &active.name, AtFlags::SYMLINK_NOFOLLOW)?
+                ),
+            "policy changed during operation"
+        );
+        Ok(())
+    }
+}
+
 pub(crate) fn with_install_policy<T>(
     path: &Path,
     lock: bool,
     operation: impl FnOnce(&str) -> Result<T>,
 ) -> Result<T> {
-    let location = Location::physical(path, true)?;
-    let file = location.open_policy()?;
-    if lock {
-        file.try_lock()?;
-    }
-    let (stat, text) = location.read_file(&file)?;
-    let active = Location::physical(path, true)?;
-    ensure!(
-        unchanged(
-            &stat,
-            &statat(&active.dir, &active.name, AtFlags::SYMLINK_NOFOLLOW)?
-        ),
-        "policy changed during read"
-    );
-    operation(&text)
+    let retained = RetainedPolicy::open(path, lock.then_some(true))?;
+    operation(&retained.text)
 }
 
 fn unchanged(a: &Stat, b: &Stat) -> bool {

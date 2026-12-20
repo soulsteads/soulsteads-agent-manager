@@ -1,5 +1,9 @@
+mod backup;
 use crate::node::Action;
 use anyhow::{Result, ensure};
+pub(crate) use backup::{
+    AttemptResult as BackupAttemptResult, BackupClaim, BackupReceipt, Snapshot as BackupSnapshot,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,6 +23,7 @@ pub struct Journal {
     db: Connection,
     _guard: std::fs::File,
     failed_tickets: RefCell<HashSet<Uuid>>,
+    failed_backup_attempts: RefCell<HashSet<(Uuid, Uuid)>>,
 }
 impl Journal {
     pub fn open(root: &Path) -> Result<Self> {
@@ -29,10 +34,13 @@ impl Journal {
  CREATE TABLE IF NOT EXISTS activity(ticket TEXT PRIMARY KEY, time INTEGER NOT NULL, node TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, action TEXT NOT NULL, outcome TEXT NOT NULL);
  CREATE UNIQUE INDEX IF NOT EXISTS busy_node ON activity(node) WHERE outcome='pending';
  UPDATE activity SET outcome='unknown' WHERE outcome='pending';")?;
+        db.execute_batch(backup::BACKUP_SCHEMA)?;
+        backup::ensure_supersession_column(&db)?;
         Ok(Self {
             db,
             _guard: guard,
             failed_tickets: RefCell::default(),
+            failed_backup_attempts: RefCell::default(),
         })
     }
     pub fn begin(&self, i: &Intent) -> Result<bool> {
@@ -65,10 +73,13 @@ impl Journal {
         self.reconcile_failed()?;
         Ok(self.db.execute(
             "INSERT OR IGNORE INTO activity SELECT ?,unixepoch(),?,?,?,?,'pending'
-             WHERE ? != 'install_skillstore' OR NOT EXISTS (
-                SELECT 1 FROM activity WHERE node=? AND action='install_skillstore' AND outcome='unknown'
-             )",
-            params![ticket.to_string(),node,id,revision,action,action,node],
+             WHERE NOT EXISTS (SELECT 1 FROM backup_operation WHERE ticket=?)
+               AND (? != 'install_skillstore' OR (
+                 NOT EXISTS (SELECT 1 FROM activity WHERE node=? AND action='install_skillstore' AND outcome='unknown')
+                 AND NOT EXISTS (SELECT 1 FROM backup_operation o JOIN backup_item i ON i.ticket=o.ticket
+                                  WHERE o.node=? AND i.state='pending')
+               ))",
+            params![ticket.to_string(),node,id,revision,action,ticket.to_string(),action,node,node],
         )? == 1)
     }
     pub fn latest_install(&self, node: &str) -> Result<Option<Value>> {
@@ -128,8 +139,25 @@ impl Journal {
     }
     pub fn history(&self) -> Result<Vec<Value>> {
         self.reconcile_failed()?;
-        let mut stmt=self.db.prepare("SELECT ticket,time,node,id,action,outcome,revision FROM activity ORDER BY rowid DESC LIMIT 200")?;
-        let rows=stmt.query_map([],|r|Ok(json!({"ticket":r.get::<_,String>(0)?,"time":r.get::<_,i64>(1)?,"node":r.get::<_,String>(2)?,"id":r.get::<_,String>(3)?,"action":r.get::<_,String>(4)?,"outcome":r.get::<_,String>(5)?,"revision":r.get::<_,String>(6)?})))?;
+        self.reconcile_failed_backups()?;
+        let mut stmt = self.db.prepare(
+            "SELECT ticket,time,node,id,action,outcome,revision,root,profile,destination,transport_kind FROM (
+                SELECT ticket,time,node,id,action,outcome,revision,NULL AS root,NULL AS profile,
+                    NULL AS destination,NULL AS transport_kind,0 AS family,rowid AS sequence FROM activity
+                UNION ALL
+                SELECT o.ticket,o.time,o.node,o.root || '.' || o.profile,'skillstore_backup',
+                    CASE WHEN SUM(i.state='pending') > 0 THEN 'pending'
+                         WHEN SUM(i.state='unconfirmed' AND i.superseded_by IS NULL) > 0 THEN 'unknown'
+                         WHEN SUM(i.superseded_by IS NOT NULL) = COUNT(*) THEN 'superseded'
+                         WHEN SUM(i.state='refused') = COUNT(*) THEN 'refused'
+                         WHEN SUM(i.state='verified') = COUNT(*) THEN 'verified'
+                         WHEN SUM(i.state='verified' OR i.superseded_by IS NOT NULL) = COUNT(*) THEN 'complete'
+                         ELSE 'failed' END,
+                    '',o.root,o.profile,o.destination,o.transport_kind,1,o.rowid
+                FROM backup_operation o JOIN backup_item i ON i.ticket=o.ticket GROUP BY o.ticket
+             ) ORDER BY time DESC,family DESC,sequence DESC LIMIT 200",
+        )?;
+        let rows = stmt.query_map([], backup::activity_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }

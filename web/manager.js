@@ -20,7 +20,7 @@
   const tabs = Object.values(navSections).flat();
   const views = tabs.map((name) => name.toLowerCase());
   const serviceStates = ["Running", "Stopped", "Failed", "Unavailable", "Other", "No unit"];
-  const outcomes = ["pending", "unknown", "refused", "failed", "verified", "passed"];
+  const outcomes = ["pending", "unknown", "refused", "failed", "verified", "passed", "superseded", "complete"];
   const findings = {
     "": "All results",
     attention: "Need attention",
@@ -100,6 +100,34 @@
     api: requestVault,
     refreshFleet: refreshVaultInventory,
   });
+  const backupContainer = $("view-skillstore-backup");
+  let backupScope = null;
+  let requestedBackup = null;
+  let backupOpener = null;
+  const backup = window.ManagerSkillstoreBackup?.create(backupContainer, {
+    async api(route, body) {
+      const current = session;
+      try {
+        return await api(route, body);
+      } catch (error) {
+        if (session === current && error.message === "401") logout("Access key not accepted.");
+        throw error;
+      }
+    },
+    onClose() {
+      const opener = backupOpener;
+      closeBackup();
+      updateRoute();
+      render();
+      if (opener?.isConnected) opener.focus();
+      else focusContent();
+    },
+    onActivity() {
+      navigate("Activity");
+      focusContent();
+      void refresh();
+    },
+  });
   let storageSelection = null;
   const storage = storageView($("storage"), async (route, body) => {
     const current = session;
@@ -172,6 +200,46 @@
       storage: tab === "Storage" ? storageSelection || storage.scope() : null,
     });
   }
+  const backupRoute = ["node", "root", "profile", "destination", "ticket"];
+  function requestedReceipt(params) {
+    if (tab !== "Activity") return null;
+    const route = Object.fromEntries(backupRoute.map((name) => [name, params.get("backup_" + name) || ""]));
+    const id = /^[a-z0-9][a-z0-9_.-]{0,63}$/i;
+    return backupRoute.slice(0, -1).every((name) => id.test(route[name]))
+      && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(route.ticket) ? route : null;
+  }
+  function openBackup(scope, opener = null, push = true) {
+    if (!backup) return;
+    requestedBackup = null;
+    backupOpener = opener;
+    backupScope = scope;
+    showBackupShell();
+    backup.open(scope);
+    if (push) updateRoute(true);
+  }
+  function closeBackup() {
+    requestedBackup = null;
+    if (!backupScope) return;
+    if (tab === "Hermes") $("hermesDiscovery").hidden = false;
+    backupScope = null;
+    backupOpener = null;
+    $("main").classList.remove("skillstore-backup-active");
+    backup?.close();
+    backupContainer.hidden = true;
+  }
+  function showBackupShell() {
+    if (!backupScope) return;
+    ["filters", "hermesDiscovery", "overviewSummary", "content", "storage", "view-vault"].forEach((id) => {
+      $(id).hidden = true;
+    });
+    $("main").classList.add("skillstore-backup-active");
+    $("tools").hidden = false;
+    // Exact backup status is rendered independently of the recent inventory lists.
+    $("notice").hidden = true;
+    $("title").textContent = tab;
+    $("scope").textContent = backupScope.node;
+    backupContainer.hidden = false;
+  }
   function updateRoute(push = false) {
     const url = new URL("/", location.origin);
     if (tab !== "Overview") url.searchParams.set("view", views[tabs.indexOf(tab)]);
@@ -186,6 +254,10 @@
       url.searchParams.set("service", $("serviceState").value);
     if (tab === "Activity" && outcomes.includes($("outcome").value))
       url.searchParams.set("outcome", $("outcome").value);
+    const receipt = backupScope?.ticket ? backupScope : requestedBackup;
+    if (tab === "Activity" && receipt) {
+      for (const name of backupRoute) url.searchParams.set("backup_" + name, receipt[name]);
+    }
     if (push) routeIndex = ++nextRoute;
     history[push ? "pushState" : "replaceState"]({ manager: routeIndex }, "", url);
     saveRoute();
@@ -195,6 +267,7 @@
     nextRoute = Math.max(nextRoute, routeIndex);
     const params = new URLSearchParams(location.search);
     tab = tabs[views.indexOf(params.get("view"))] || "Overview";
+    requestedBackup = requestedReceipt(params);
     const remembered = routeMemory.get(routeIndex);
     storageSelection = remembered?.storage || null;
     filters.forEach((id, i) => { $(id).value = remembered?.values[i] || ""; });
@@ -213,6 +286,7 @@
   }
   function navigate(name, apply = () => {}) {
     saveRoute();
+    closeBackup();
     tab = name;
     expand("menu", false);
     expand("filterToggle", false);
@@ -228,6 +302,7 @@
     $(id)?.focus();
   }
   function logout(message = "") {
+    closeBackup();
     lockVaultSession(key, activeVaultSession());
     setVaultSession("");
     vault?.clear();
@@ -307,11 +382,13 @@
     if (!res.ok) {
       const error = new Error(String(res.status));
       error.vaultBlocked = res.headers.get("X-Manager-Vault-SSH") === "unavailable";
+      error.backupDisposition = res.headers.get("X-Manager-Backup-Disposition");
       throw error;
     }
     return res.json();
   }
   function setVaultSession(token, deadline = 0) {
+    if (token !== vaultSession && (backupScope?.vault || backupScope?.ticket)) backup?.sessionChanged();
     clearTimeout(vaultTimer);
     vaultSession = token;
     vaultDeadline = deadline;
@@ -1345,6 +1422,30 @@
             badge(status, entry.registered.length ? "good" : "")),
           text(`${node} / ${root.value} / ${entry.id}`),
         );
+        if (backup && machine) {
+          const rootId = root.value;
+          const backupEntry = el("div");
+          review.append(backupEntry);
+          const current = session;
+          const route = [node, rootId, entry.id].map(encodeURIComponent).join("/");
+          const stillSelected = () => current === session && backupEntry.isConnected &&
+            tab === "Hermes" && $("machine").value === node && root.value === rootId && profile.value === entry.id;
+          api(`skillstore-backup/${route}`).then(({ destinations }) => {
+            if (!stillSelected()) return;
+            if (destinations.length) {
+              const opener = btn("Back up skills to Skillstore", () => {
+                openBackup({ node, root: rootId, profile: entry.id, transport: machine.transport, vault: !!machine.vault_ssh }, opener);
+              });
+              backupEntry.replaceChildren(opener);
+            } else {
+              backupEntry.replaceChildren(text("Ask the owner of this machine to enroll a private Skillstore destination for this profile."));
+            }
+          }).catch((error) => {
+            if (!stillSelected()) return;
+            if (error.message === "401") logout("Access key not accepted.");
+            else backupEntry.replaceChildren(text("Skillstore backup eligibility is unavailable. Check the approved helper and connection."));
+          });
+        }
         if (entry.registered.length) {
           review.append(text(`Current policy resources: ${entry.registered.join(", ")}.`),
             box("row", ...entry.registered.map((resource) => inspectMachineButton(node, resource))));
@@ -1520,7 +1621,7 @@
     }, "No matching resources reported for this ID.");
   }
   function activityRecovery(details, receipt) {
-    if (receipt.action === "install_skillstore") return;
+    if (receipt.action === "install_skillstore" || receipt.action === "skillstore_backup") return;
     const m = loading.has("fleet") ? null : fleet.find((m) => m.id === receipt.node);
     const r = m?.resources.find((r) => r.id === receipt.id);
     const next = loading.has("apps")
@@ -1541,8 +1642,16 @@
   function receiptCard(receipt) {
     const { action, node, id, outcome, revision, ticket, time } = receipt;
     const isInstall = action === "install_skillstore";
-    const inspect = btn(isInstall ? "Open Skillstore installation" : "Inspect current target", () => {
-      if (isInstall) {
+    const isBackup = action === "skillstore_backup";
+    const inspect = btn(isInstall ? "Open Skillstore installation"
+      : isBackup ? "Open Skillstore backup" : "Inspect current target", () => {
+      if (isBackup) {
+        const machine = fleet.find((m) => m.id === node);
+        const transport = receipt.backup?.transport || machine?.transport;
+        if (receipt.backup && transport) {
+          openBackup({ node, ...receipt.backup, transport, ticket, vault: !!machine?.vault_ssh }, inspect);
+        }
+      } else if (isInstall) {
         navigate("Setup", () => { setupDefaults = { skillstore: { node, ticket } }; });
         focusContent();
       } else inspectMachine(node, id);
@@ -1551,7 +1660,8 @@
     const details = el("details");
     details.dataset.ticket = ticket;
     const metadata = el("dl", null, "receipt-facts");
-    for (const [label, value] of [["Ticket", ticket], ["Observed revision", revision]]) {
+    if (isBackup) inspect.disabled = !backup || !receipt.backup?.transport;
+    for (const [label, value] of isBackup ? [["Ticket", ticket]] : [["Ticket", ticket], ["Observed revision", revision]]) {
       const description = el("dd");
       description.append(el("code", value));
       metadata.append(el("dt", label), description);
@@ -1559,7 +1669,8 @@
     details.append(
       el("summary", "Receipt"),
       metadata,
-      text("Recovery links use current registrations."),
+      isBackup ? text("Open this ticket to review each skill and check any unconfirmed result.")
+        : text("Recovery links use current registrations."),
       inspect,
     );
     details.addEventListener("toggle", () => {
@@ -1567,13 +1678,15 @@
     });
     return box("card event",
       box("row",
-        el("strong", isInstall ? `Install Skillstore · ${node}` : `${cap(action)} · ${node} / ${id}`),
+        el("strong", isInstall ? `Install Skillstore · ${node}`
+          : isBackup ? `Skillstore backup · ${node} / ${receipt.backup?.root} / ${receipt.backup?.profile}`
+          : `${cap(action)} · ${node} / ${id}`),
         badge(cap(outcome), ["verified", "passed"].includes(outcome) ? "good"
           : ["failed", "refused"].includes(outcome) ? "bad" : "warn"),
       ),
       el("small", new Date(time * 1000).toLocaleString()),
       isInstall ? text("Use the owner-machine receipt to verify installation. Service readiness is separate.")
-      : outcome === "unknown"
+      : isBackup ? "" : outcome === "unknown"
         ? text("Inspect the current target and owning application before retrying.")
         : outcome === "verified" ? text("Unit state verified. Check the owning application for readiness.") : "",
       details,
@@ -1625,6 +1738,11 @@
   }
   function render(preserveReading = false) {
     if ($("shell").hidden) return;
+    if (!backupScope && requestedBackup) openBackup(requestedBackup, null, false);
+    if (backupScope) {
+      showBackupShell();
+      return;
+    }
     refreshSetup = null;
     const agentInspection = tab === "Agents" && inspectedAgent,
       machineInspection = tab === "Machines" && inspectedMachine,
@@ -1702,6 +1820,10 @@
     if (tab === "Setup") {
       $("scope").textContent = "Operator guides";
       refreshSetup = setupGuide(out, names, setupDefaults, checkHermesHelper, viewMessagingServices, setupSkillstore);
+      if (backup) out.append(box("row", btn("Back up skills to Skillstore", () => {
+        navigate("Hermes");
+        focusContent();
+      })));
       setupDefaults = null;
       return;
     }
@@ -2017,7 +2139,7 @@
   for (const [label, routes] of Object.entries(navSections)) {
     const group = box("nav-group", el("span", label, "nav-label"));
     for (const name of routes) group.append(menuButton(name, navIcons[name], () => {
-      if (tab !== name || inspectedAgent || inspectedMachine) navigate(name);
+      if (tab !== name || inspectedAgent || inspectedMachine || backupScope) navigate(name);
       expand("menu", false);
       window.scrollTo(0, 0);
       focusContent();
@@ -2065,13 +2187,15 @@
   };
   $("skip").onclick = (event) => {
     event.preventDefault();
-    focusContent(tab === "Storage" ? "storage" : tab === "Vault" ? "view-vault" : "content");
+    focusContent(backupScope ? "view-skillstore-backup"
+      : tab === "Storage" ? "storage" : tab === "Vault" ? "view-vault" : "content");
   };
   $("manualHermes").onclick = () => manualHermes($("machine").value);
   window.addEventListener("popstate", (event) => {
     if ($("confirm").open) cancelConfirmation();
     if ($("workspace").open) $("workspace").close();
     const formerAgent = inspectedAgent;
+    closeBackup();
     restoreRoute(event.state);
     if ($("shell").hidden) return;
     render();
@@ -2095,6 +2219,7 @@
   }, 5000);
   $("refresh").onclick = () => tab === "Vault" ? vault?.refresh() : refresh();
   window.addEventListener("pagehide", () => {
+    backup?.sessionChanged();
     vaultPage++;
     lockVaultSession(key, activeVaultSession());
     setVaultSession("");

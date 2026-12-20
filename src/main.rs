@@ -4,6 +4,7 @@ mod journal;
 mod node;
 mod policy_edit;
 mod recovery;
+mod skillstore_backup;
 mod skillstore_install;
 mod transport;
 mod vault;
@@ -127,10 +128,17 @@ async fn main() -> Result<()> {
         Command::Serve { root, port } => web::serve(root, port).await?,
         Command::Node { config } => {
             let mut bytes = Vec::new();
-            std::io::stdin().take(4097).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= 4096, "request too large");
+            let limit = skillstore_backup::MAX_REQUEST;
+            std::io::stdin()
+                .take((limit + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= limit, "request too large");
             let request =
                 serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid request"))?;
+            ensure!(
+                bytes.len() <= 4096 || matches!(request, node::Request::SkillstoreBackup { .. }),
+                "request too large"
+            );
             let json = match request {
                 node::Request::DiscoverHermes { node, review } => {
                     serde_json::to_string(&node::discover_hermes(&config, &node, review.as_ref())?)?
@@ -140,6 +148,9 @@ async fn main() -> Result<()> {
                 }
                 node::Request::SkillstoreInstall { node, request } => {
                     serde_json::to_string(&node::skillstore_install(&config, &node, request)?)?
+                }
+                node::Request::SkillstoreBackup { node, request } => {
+                    serde_json::to_string(&node::skillstore_backup(&config, &node, request).await)?
                 }
                 request => serde_json::to_string(&node::dispatch(&config, request).await?)?,
             };

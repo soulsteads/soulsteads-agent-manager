@@ -402,7 +402,7 @@ fn scan(root: &Path, discovery: bool) -> Result<Scan> {
     })
 }
 
-fn profile_path(root: &Path, name: &str) -> PathBuf {
+pub(crate) fn profile_path(root: &Path, name: &str) -> PathBuf {
     if name == "default" {
         root.to_owned()
     } else {
@@ -467,8 +467,8 @@ pub fn plan(node: &str, root: &Path, gateway: Option<&str>, linked: &[String]) -
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
-    id: String,
-    path: PathBuf,
+    pub(crate) id: String,
+    pub(crate) path: PathBuf,
 }
 
 pub fn validate_roots(roots: &[Root]) -> Result<()> {
@@ -486,6 +486,107 @@ pub fn validate_roots(roots: &[Root]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+pub(crate) struct RetainedProfile {
+    root: PathBuf,
+    profile: String,
+    scan: Scan,
+}
+
+impl RetainedProfile {
+    pub(crate) fn recheck(&self) -> Result<()> {
+        self.scan.recheck_discovery(&self.root)?;
+        let uid = crate::policy_edit::owner_uid();
+        let chain = open_root(&self.root)?;
+        ensure!(
+            chain.iter().all(|dir| owner_ancestor(&dir.stat, uid)),
+            "unsafe Hermes profile ancestry"
+        );
+        let root = chain.last().unwrap();
+        let selection = &self.scan.profiles[&self.profile];
+        let (parent, marker) = if let Some(selected) = &selection.dir {
+            let named = root
+                .profiles()?
+                .ok_or_else(|| anyhow::anyhow!("profiles unavailable"))?;
+            ensure!(
+                owner_ancestor(&named.stat, uid),
+                "unsafe profiles directory"
+            );
+            let current = named.open_checked(&self.profile, &selected.stat)?;
+            (current.stat, current.marker()?)
+        } else {
+            (root.stat, root.marker()?)
+        };
+        ensure!(
+            parent.st_uid == uid
+                && parent.st_mode & 0o022 == 0
+                && marker.is_some_and(|stat| same_inode(&stat, &selection.marker)
+                    && stat.st_uid == uid
+                    && stat.st_mode & 0o022 == 0),
+            "unsafe Hermes profile ownership"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn revision(&self) -> String {
+        let mut descriptors = self
+            .scan
+            .chain
+            .iter()
+            .map(|dir| &dir.stat)
+            .collect::<Vec<_>>();
+        if let Some(named) = &self.scan.named {
+            descriptors.push(&named.stat);
+        }
+        let selected = &self.scan.profiles[&self.profile];
+        if let Some(dir) = &selected.dir {
+            descriptors.push(&dir.stat);
+        }
+        descriptors.push(&selected.marker);
+        let ids = descriptors
+            .into_iter()
+            .map(|stat| format!("{}/{}", stat.st_dev, stat.st_ino))
+            .collect::<Vec<_>>();
+        crate::skillstore_backup::framed_hash(
+            "manager-hermes-backup-physical-v1",
+            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    }
+}
+
+fn owner_ancestor(stat: &Stat, uid: u32) -> bool {
+    (stat.st_uid == uid || stat.st_uid == 0)
+        && (stat.st_mode & 0o022 == 0 || (stat.st_uid == 0 && stat.st_mode & 0o1000 != 0))
+}
+
+pub(crate) fn retained_profile(roots: &[Root], review: &Review) -> Result<RetainedProfile> {
+    ensure!(review.is_valid(), "invalid Hermes profile");
+    let root = roots
+        .iter()
+        .find(|root| root.id == review.root)
+        .ok_or_else(|| anyhow::anyhow!("unapproved Hermes root"))?;
+    let retained = scan(&root.path, true)?;
+    let root_stat = &retained.chain.last().unwrap().stat;
+    for other in roots.iter().filter(|other| other.id != root.id) {
+        if let Ok(chain) = open_root(&other.path) {
+            ensure!(
+                !same_inode(root_stat, &chain.last().unwrap().stat),
+                "duplicate physical Hermes root"
+            );
+        }
+    }
+    ensure!(
+        retained.profiles.contains_key(&review.profile),
+        "Hermes profile undiscovered"
+    );
+    let physical = RetainedProfile {
+        root: root.path.clone(),
+        profile: review.profile.clone(),
+        scan: retained,
+    };
+    physical.recheck()?;
+    Ok(physical)
 }
 
 #[derive(Deserialize, Serialize)]

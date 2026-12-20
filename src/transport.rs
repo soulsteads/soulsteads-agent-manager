@@ -1,3 +1,4 @@
+mod backup;
 use crate::hermes::{Discovery, Review};
 use crate::node::{
     INVENTORY_PROBE_BUDGET, MAX_INVENTORY_RESOURCES, Reply, Request, read_regular_file, valid,
@@ -7,6 +8,9 @@ use crate::skillstore_install::{
 };
 use crate::vault::{Access, SshRefusal};
 use anyhow::{Result, ensure};
+pub(crate) use backup::{
+    NotDispatched as BackupNotDispatched, Route as BackupRoute, guard_backup_child,
+};
 use serde::Deserialize;
 #[cfg(feature = "vault")]
 use sha2::{Digest, Sha256};
@@ -351,6 +355,11 @@ pub(crate) async fn exchange_child(
     req: Request,
     deadline: Duration,
 ) -> Result<Vec<u8>> {
+    let limit = if matches!(req, Request::SkillstoreBackup { .. }) {
+        crate::skillstore_backup::MAX_REPLY
+    } else {
+        524288
+    };
     timeout(deadline, async {
         child
             .stdin
@@ -363,11 +372,11 @@ pub(crate) async fn exchange_child(
             .stdout
             .take()
             .unwrap()
-            .take(524289)
+            .take((limit + 1) as u64)
             .read_to_end(&mut bytes)
             .await?;
         ensure!(
-            bytes.len() <= 524288 && child.wait().await?.success(),
+            bytes.len() <= limit && child.wait().await?.success(),
             "node failed"
         );
         Ok(bytes)

@@ -1,3 +1,4 @@
+mod skillstore_backup;
 use crate::{
     disk::{MachineReport, Sample, Store as StorageStore},
     node::Request as NodeRequest,
@@ -30,6 +31,7 @@ struct Manager {
     readers: Semaphore,
     discovery_readers: Semaphore,
     install_readers: Arc<Semaphore>,
+    backup: skillstore_backup::BackupState,
     journal: std::sync::Mutex<crate::journal::Journal>,
     storage: std::sync::Mutex<StorageStore>,
     storage_checks: Semaphore,
@@ -210,10 +212,12 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
     let h = req.headers();
     let origin = format!("http://{}", app.host);
     let same_origin = h.get("origin").is_some_and(|v| v == origin.as_str());
-    let vault_write = req.uri().path() == "/api/vault" && req.method() == axum::http::Method::POST;
+    let protected_write = req.method() == axum::http::Method::POST
+        && (req.uri().path() == "/api/vault"
+            || req.uri().path().starts_with("/api/skillstore-backup/"));
     let mut session = None;
     let mut res = if h.get("host").is_none_or(|v| v != app.host.as_str())
-        || ((h.contains_key("origin") || vault_write) && !same_origin)
+        || ((h.contains_key("origin") || protected_write) && !same_origin)
     {
         Code::FORBIDDEN.into_response()
     } else if req.uri().path().starts_with("/api/")
@@ -490,6 +494,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         readers: Semaphore::new(2),
         discovery_readers: Semaphore::new(2),
         install_readers: Arc::new(Semaphore::new(2)),
+        backup: skillstore_backup::BackupState::new(),
     });
     #[cfg(feature = "vault")]
     {
@@ -575,6 +580,24 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
             }),
         )
         .route(
+            "/skillstore-backup.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/skillstore-backup.js"),
+                )
+            }),
+        )
+        .route(
+            "/skillstore-backup.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css; charset=utf-8")],
+                    include_str!("../web/skillstore-backup.css"),
+                )
+            }),
+        )
+        .route(
             "/mark.svg",
             get(|| async {
                 (
@@ -609,6 +632,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .route("/api/act", axum::routing::post(act))
         .route("/api/history", get(history))
         .merge(vault_api)
+        .merge(skillstore_backup::routes())
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(app.clone(), gate))
         .with_state(app);

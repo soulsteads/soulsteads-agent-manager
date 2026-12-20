@@ -1,5 +1,6 @@
 use crate::disk::{self, Enrollment};
 use crate::hermes::{self, Discovery, Root};
+use crate::skillstore_backup::{self, Call as BackupCall};
 use crate::skillstore_install::{self, InstallPolicy, Operation as InstallOperation};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ struct Policy {
     #[serde(default)]
     hermes_root: Vec<Root>,
     skillstore_install: Option<InstallPolicy>,
+    #[serde(default)]
+    skillstore_backup: Vec<skillstore_backup::Enrollment>,
     #[serde(default)]
     storage: Vec<Enrollment>,
 }
@@ -74,6 +77,10 @@ pub enum Request {
     SkillstoreInstall {
         node: String,
         request: InstallOperation,
+    },
+    SkillstoreBackup {
+        node: String,
+        request: BackupCall,
     },
     Act {
         node: String,
@@ -468,6 +475,7 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
     );
     hermes::validate_roots(&policy.hermes_root)?;
     disk::validate(&policy.storage)?;
+    skillstore_backup::validate(&policy.skillstore_backup, &policy.hermes_root)?;
     if let Some(install) = &policy.skillstore_install {
         skillstore_install::validate(install)?;
     }
@@ -544,6 +552,41 @@ pub(crate) fn skillstore_install(
     )
 }
 
+pub(crate) async fn skillstore_backup(
+    file: &Path,
+    node: &str,
+    request: BackupCall,
+) -> skillstore_backup::Reply {
+    use skillstore_backup::{Failure, Reply, Response};
+    let response = if !valid(node) || !request.valid() {
+        Response::Failure {
+            failure: Failure::Rejected,
+        }
+    } else {
+        match crate::policy_edit::RetainedPolicy::backup(file)
+            .and_then(|retained| Ok((parse_policy(&retained.text, node)?, retained)))
+        {
+            Ok((policy, retained)) => {
+                skillstore_backup::run(
+                    node,
+                    &retained,
+                    &policy.hermes_root,
+                    &policy.skillstore_backup,
+                    request,
+                )
+                .await
+            }
+            Err(_) => Response::Failure {
+                failure: Failure::Unavailable,
+            },
+        }
+    };
+    Reply {
+        node: node.into(),
+        response,
+    }
+}
+
 async fn inventory_probes<T, F>(probes: impl IntoIterator<Item = F>) -> Result<Vec<T>>
 where
     F: Future<Output = T> + Send + 'static,
@@ -580,7 +623,8 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         Request::Inventory { node } | Request::Act { node, .. } => node.clone(),
         Request::Storage { .. }
         | Request::DiscoverHermes { .. }
-        | Request::SkillstoreInstall { .. } => {
+        | Request::SkillstoreInstall { .. }
+        | Request::SkillstoreBackup { .. } => {
             anyhow::bail!("expected an inventory or service request")
         }
     };
@@ -598,7 +642,8 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         }
         Request::Storage { .. }
         | Request::DiscoverHermes { .. }
-        | Request::SkillstoreInstall { .. } => unreachable!(),
+        | Request::SkillstoreInstall { .. }
+        | Request::SkillstoreBackup { .. } => unreachable!(),
         Request::Act {
             id,
             action,
