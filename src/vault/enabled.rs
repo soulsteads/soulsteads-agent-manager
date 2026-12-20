@@ -26,7 +26,6 @@ const MAX_BINDINGS: i64 = 64;
 const MAX_CIPHERTEXT: i64 = 128 * 1024;
 const WORK_FACTOR: u8 = 17;
 
-#[derive(Clone, Copy)]
 pub(crate) enum Error {
     Invalid,
     Rejected,
@@ -34,6 +33,10 @@ pub(crate) enum Error {
     Locked,
     Missing,
     Fault,
+    ProviderUnavailable,
+    ProviderPolicy,
+    ProviderAbsent,
+    ProviderRevoked { id: Uuid, machines: Vec<String> },
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -50,7 +53,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
-pub(crate) struct Secret(SecretString);
+pub(crate) struct Secret(pub(super) SecretString);
 
 impl<'de> Deserialize<'de> for Secret {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Self, D::Error> {
@@ -107,6 +110,34 @@ pub(crate) enum Command {
         machine: String,
         revision: Uuid,
     },
+    ConnectProvider {
+        provider: String,
+        client_secret: Secret,
+        passphrase: Secret,
+    },
+    DisconnectProvider {
+        provider: String,
+    },
+    InspectProviderItem {
+        provider: String,
+        item_id: Uuid,
+        kind: Kind,
+    },
+    ApproveProviderImport {
+        review: Uuid,
+        label: String,
+    },
+    InspectProviderRefresh {
+        id: Uuid,
+        revision: Uuid,
+    },
+    ApproveProviderRefresh {
+        review: Uuid,
+    },
+    RevokeProviderImport {
+        id: Uuid,
+        revision: Uuid,
+    },
 }
 
 #[derive(Serialize)]
@@ -117,6 +148,8 @@ pub(crate) struct Record {
     label: String,
     updated_ms: i64,
     fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<ProviderSource>,
 }
 
 #[derive(Serialize)]
@@ -136,6 +169,7 @@ struct Session {
     expires: Instant,
     identity: age::pq::Identity,
     grants: HashMap<String, watch::Sender<()>>,
+    provider: providers::SessionState,
 }
 
 pub(crate) struct SshLease {
@@ -162,14 +196,36 @@ struct EncodedRecord<'a> {
 pub(crate) struct Vault {
     path: PathBuf,
     session: Mutex<Option<Session>>,
+    providers: Vec<super::provider::Policy>,
+    provider_runtime: Option<super::provider::Runtime>,
 }
 
+mod providers;
+use providers::ProviderSource;
+pub(crate) use providers::{ProviderCard, ProviderReview};
+
 impl Vault {
-    pub fn new(root: &Path) -> Self {
+    fn new(root: &Path) -> Self {
         Self {
             path: root.join("vault.db"),
             session: Mutex::new(None),
+            providers: Vec::new(),
+            provider_runtime: None,
         }
+    }
+
+    pub fn configured(root: &Path) -> anyhow::Result<Self> {
+        let mut vault = Self::new(root);
+        vault.providers = super::provider::load(root)?;
+        vault.provider_runtime =
+            super::provider::Runtime::prepare(root, !vault.providers.is_empty())
+                .ok()
+                .flatten();
+        Ok(vault)
+    }
+
+    pub fn check(root: &Path) -> anyhow::Result<()> {
+        super::provider::load(root).map(|_| ())
     }
 
     fn connection(&self, create: bool) -> Result<Option<Connection>> {
@@ -212,7 +268,7 @@ impl Vault {
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;",
         )?;
         let version = db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
-        if version != 0 && version != 1 {
+        if !(0..=2).contains(&version) {
             return Err(Error::Fault);
         }
         Ok(Some(db))
@@ -243,7 +299,11 @@ impl Vault {
     }
 
     pub fn expire(&self) {
-        drop(self.session());
+        if let Ok(mut state) = self.session()
+            && let Some(active) = state.as_mut()
+        {
+            active.provider.expire();
+        }
     }
 
     pub fn session_active(&self, token: Uuid) -> bool {
@@ -286,12 +346,16 @@ impl Vault {
             records: Vec::new(),
             targets: Vec::new(),
             session: None,
+            providers: Vec::new(),
+            review: None,
         };
         if let (Status::Unlocked, Some(db)) = (&snapshot.status, db) {
             let mut query = db.prepare("SELECT id, revision, kind, label, updated_ms, fingerprint FROM records ORDER BY label COLLATE NOCASE, id LIMIT ?")?;
             snapshot.records = query
                 .query_map([MAX_RECORDS], record_row)?
                 .collect::<rusqlite::Result<_>>()?;
+            let active = Self::allowed(&mut session, token)?;
+            self.project_provider_state(&db, active, &mut snapshot)?;
             let mut query = db.prepare("SELECT machine, credential, target, revision FROM ssh_bindings ORDER BY machine LIMIT ?")?;
             let mut bindings = query
                 .query_map([MAX_BINDINGS], |row| {
@@ -310,9 +374,12 @@ impl Vault {
                     continue;
                 };
                 let row = bindings.remove(&machine.id);
-                let policy_changed = row
-                    .as_ref()
-                    .is_some_and(|binding| binding.target != target.digest(&machine.id));
+                let policy_changed = if let Some(binding) = &row {
+                    binding.target != target.digest(&machine.id)
+                        || !self.provider_use_allowed(&db, &binding.id, Kind::SshPrivateKey)?
+                } else {
+                    false
+                };
                 snapshot.targets.push(Target {
                     machine: machine.id.clone(),
                     host: Some(target.host.clone()),
@@ -350,6 +417,7 @@ impl Vault {
             expires: Instant::now() + LIFETIME,
             identity,
             grants: HashMap::new(),
+            provider: providers::SessionState::new(),
         });
         Ok(token)
     }
@@ -419,6 +487,16 @@ impl Vault {
                 *session = None;
                 None
             }
+            operation @ (Command::ConnectProvider { .. }
+            | Command::DisconnectProvider { .. }
+            | Command::InspectProviderItem { .. }
+            | Command::ApproveProviderImport { .. }
+            | Command::InspectProviderRefresh { .. }
+            | Command::ApproveProviderRefresh { .. }
+            | Command::RevokeProviderImport { .. }) => {
+                self.provider_edit(token, operation)?;
+                None
+            }
             operation => {
                 self.edit(token, operation, fleet)?;
                 None
@@ -441,7 +519,12 @@ impl Vault {
                 id,
                 revision,
                 secret,
-            } => inspect_secret(record(&db, *id, *revision)?.kind, secret)?,
+            } => {
+                if providers::link(&db, &id.to_string())?.is_some() {
+                    return Err(Error::Conflict);
+                }
+                inspect_secret(record(&db, *id, *revision)?.kind, secret)?
+            }
             _ => None,
         };
         let mut state = self.session()?;
@@ -455,10 +538,7 @@ impl Vault {
                 secret,
             } => {
                 let label = label.trim();
-                if label.is_empty()
-                    || label.chars().count() > 80
-                    || label.chars().any(char::is_control)
-                {
+                if !valid_label(label) {
                     return Err(Error::Invalid);
                 }
                 if tx.query_row("SELECT count(*) FROM records", [], |row| {
@@ -490,6 +570,9 @@ impl Vault {
                 secret,
             } => {
                 let current = record(&tx, id, revision)?;
+                if providers::link(&tx, &id.to_string())?.is_some() {
+                    return Err(Error::Conflict);
+                }
                 let (public, fingerprint) = split_key(prepared_key);
                 let ciphertext = seal_record(&session.identity, id, current.kind, &secret)?;
                 tx.execute("UPDATE records SET revision=?,updated_ms=?,fingerprint=?,public_key=?,ciphertext=? WHERE id=?", params![Uuid::new_v4().to_string(), now()?, fingerprint, public, ciphertext, id.to_string()])?;
@@ -522,6 +605,7 @@ impl Vault {
                     .and_then(|item| item.vault_ssh.as_ref())
                     .ok_or(Error::Missing)?;
                 let credential = record(&tx, id, revision)?;
+                self.check_provider_use(&tx, &credential.id, credential.kind)?;
                 if credential.kind != Kind::SshPrivateKey {
                     return Err(Error::Invalid);
                 }
@@ -570,6 +654,7 @@ impl Vault {
         let grant = binding(&db, machine)?
             .filter(|binding| binding.target == target.digest(machine))
             .ok_or(Error::Missing)?;
+        self.check_provider_use(&db, &grant.id, Kind::SshPrivateKey)?;
         let (public_key, ciphertext): (String, Vec<u8>) = db.query_row("SELECT public_key,ciphertext FROM records WHERE id=? AND kind='ssh_private_key' AND length(ciphertext) <= ?", params![grant.id, MAX_CIPHERTEXT], |row| Ok((row.get(0)?, row.get(1)?)))?;
         if !crate::transport::valid_public_key(&public_key) {
             return Err(Error::Fault);
@@ -600,9 +685,10 @@ impl Vault {
         let mut state = self.session()?;
         Self::allowed(&mut state, token)?;
         let db = self.connection(false)?.ok_or(Error::Fault)?;
-        binding(&db, machine)?
+        let grant = binding(&db, machine)?
             .filter(|grant| grant.target == target.digest(machine))
             .ok_or(Error::Missing)?;
+        self.check_provider_use(&db, &grant.id, Kind::SshPrivateKey)?;
         Ok(())
     }
 }
@@ -643,6 +729,7 @@ fn record_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
         label: row.get(3)?,
         updated_ms: row.get(4)?,
         fingerprint: row.get(5)?,
+        source: None,
     })
 }
 
@@ -665,6 +752,10 @@ fn validate_passphrase(secret: &Secret) -> Result<()> {
         return Err(Error::Invalid);
     }
     Ok(())
+}
+
+pub(super) fn valid_label(label: &str) -> bool {
+    !label.trim().is_empty() && label.chars().count() <= 80 && !label.chars().any(char::is_control)
 }
 
 fn seal(

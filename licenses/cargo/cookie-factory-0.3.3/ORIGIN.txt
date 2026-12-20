@@ -1,0 +1,1 @@
+MIT.txt  https://raw.githubusercontent.com/rust-bakery/cookie-factory/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt  git-blob:d9e66dc90589bbf32cdf66d1431c03434d65bdf3

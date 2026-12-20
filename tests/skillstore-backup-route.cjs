@@ -40,6 +40,7 @@ async function fixture(t, handlePost) {
   const assets = new Map([["/", "index.html"], ...[
     "mark.svg", "style.css", "storage.css", "containers.css", "vault.css", "skillstore-backup.css",
     "storage.js", "containers.js", "setup.js", "vault.js", "skillstore-backup.js", "manager.js",
+    "vault-provider.css", "vault-provider.js",
   ].map((name) => ["/" + name, name])]);
   const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml" };
   const posts = [], reads = [], failures = [], records = new Map(), history = [];

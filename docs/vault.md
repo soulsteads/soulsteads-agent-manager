@@ -37,3 +37,39 @@ Storage preserves the previous reading when Vault access prevents a check. A rea
 Stop Manager before copying `vault.db` to a trusted private backup destination. Keep the passphrase separate from the backup copy. Restore to a private Manager state directory with mode `0600` on the database and start Manager to unlock and review the restored approvals. A backup captures the credentials that existed when the copy was made. Revoke or rotate a credential at its issuing service when its access needs to end.
 
 The standard build includes Vault. A source build with `cargo build --release --locked --no-default-features` keeps the rest of Manager available and disables connections for vault-enrolled SSH targets. Switch back to a standard build to unlock the existing store and use those targets.
+
+## Connect a self-hosted Vaultwarden account
+
+Provider connections currently support a self-hosted Vaultwarden account with the official Bitwarden CLI 2026.11.2 Linux x86-64 standalone executable. Manager requires a physical Linux `tmpfs` at `/dev/shm` for the temporary CLI profile. Local credentials and SSH remain available where the provider runtime is unavailable. Use a dedicated provider account with access limited to the items intended for Manager. In Vaultwarden, **Settings → Security → Keys → View API key** shows its personal client ID and client secret. Record the account UUID from `user.<account UUID>` for configuration. Keep the client secret and that account's master passphrase available for fresh entry in the private Manager console. Manager's local vault passphrase is separate.
+
+Place the pinned executable in a trusted private or system-installed path and verify its approved archived binary checksum. Put `vault-providers.toml` in the private Manager state directory with mode `0600`. Replace the example addresses, paths, UUIDs and item kinds. The executable and certificate paths must be absolute, with non-writable-to-others physical parents and trusted ownership.
+
+```toml
+[[provider]]
+id = "lab-vault"
+label = "Lab Vaultwarden"
+kind = "vaultwarden"
+origin = "https://vault.example.com"
+address = "192.0.2.10"
+account_id = "65bf2f7c-f208-4b09-80ad-6c8ce643ec1c"
+cli = "/owner/bin/bw"
+cli_sha256 = "35b8adf1738aae8a3887513617855cd6fde7396770e073b1d85018fd52edad26"
+# Include only for a self-hosted instance whose CA requires explicit trust.
+# ca_file = "/owner/ca/vault-ca.pem"
+
+[[provider.item]]
+id = "aaf96f65-dd96-4142-9b6b-25987708a36f"
+kind = "ssh_private_key"
+```
+
+Pin the HTTPS DNS hostname and the exact destination IP. The CLI verifies the origin's certificate using its normal trust chain or the separately configured CA. Configure each exact provider item UUID before reviewing it. Manager supports `api_secret` from the Password field of a native Login item and `ssh_private_key` from a native SSH Key item. The CLI syncs the provider account's encrypted data. Manager requests an exact configured item without displaying the account contents in the console. Run `check-inventory` and restart Manager after changing the policy.
+
+Unlock the local Vault, find **Provider connections**, and review the hostname before choosing **Connect**. Enter the personal client secret and the provider master passphrase. In **Inspect item**, enter the approved UUID and type. Review the source and choose a local label to save an encrypted copy. Use **SSH bindings** separately to approve the imported SSH key for a pinned machine. No provider operation changes SSH accounts, machine grants or authorized keys.
+
+Encrypted copies remain available through the existing local vault when their provider connection ends. **Disconnect** ends the provider session and discards temporary CLI state. **Revoke import** deletes the usable sealed value and removes its Manager SSH bindings. After changing a provider item, select **Refresh from provider**, review the exact replacement and confirm. A bound SSH refresh closes active leases so subsequent calls use the new key. Authorize the replacement public key at the destination first.
+
+When inspection or confirmation completes a provider sync and finds the item in Trash or permanently deleted, Manager refuses the import and revokes any existing local copy and its SSH bindings. An interrupted sync leaves the last reviewed copy intact. Restoring an item in Vaultwarden leaves its former local copy revoked. To use the restored item, delete the revoked record, approve a new import and separately approve its SSH binding. Change the issuing service itself to revoke access outside Manager.
+
+Provider connections last up to five minutes within the current Vault unlock. Manager clears their private CLI profiles on disconnect, lock or expiry. On abrupt exit, temporary state can remain in this instance's memory-backed directory until restart or reboot. The host's swap configuration can affect memory-backed files. Keep the Manager account and its host restricted to trusted operators.
+
+The first provider import upgrades the encrypted database format. An earlier Manager build will refuse to use this upgraded vault. Ordinary machines and Manager pages remain available. Restore the current build to access it again, or restore a private pre-upgrade database backup while Manager is stopped.

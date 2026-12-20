@@ -1,0 +1,2 @@
+LICENSE-APACHE  https://raw.githubusercontent.com/str4d/rage/be76859e15521b697a69a22db6dd6253027a9fc0/LICENSE-APACHE  git-blob:1e5006dc141e22213c898c27abaded8d936c32f0
+LICENSE-MIT  https://raw.githubusercontent.com/str4d/rage/be76859e15521b697a69a22db6dd6253027a9fc0/LICENSE-MIT  git-blob:c775f6102aead463c9d606fd34d47a3c2218148f

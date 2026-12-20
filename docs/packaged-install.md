@@ -1,0 +1,15 @@
+# Install a packaged Agent Manager
+
+A release archive contains the Manager executable, the optional user-service installer, and release notices. Use the archive for your operating system and architecture. Compare its SHA-256 with the matching entry in the release's `SHA256SUMS` before unpacking.
+
+Extract the archive, then run `bin/soulsteads-agent-manager --version` from its top-level directory. To configure a user service, run `bash install.sh --binary "$PWD/bin/soulsteads-agent-manager"` from that directory. The same archive layout is used on Linux and macOS. See the [service guide](service.md) for first sign-in and safe upgrades.
+
+Linux Debian packages install the CLI and the optional service installer without starting a service. After verifying the release checksum, install the package with your package manager and run `soulsteads-agent-manager --version`. To configure a user service, run `bash /usr/share/soulsteads-agent-manager/install.sh --binary /usr/bin/soulsteads-agent-manager` as your own account.
+
+## Dependency notices
+
+The archive includes a `dependency-notices` directory with the license and
+attribution files for the locked Cargo dependency graph selected for its build
+target. The Debian package installs the same files under
+`/usr/share/doc/soulsteads-agent-manager/dependency-notices`.
+The index identifies the target and the directory for each dependency.

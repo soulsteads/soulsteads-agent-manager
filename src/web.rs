@@ -449,7 +449,8 @@ fn check_origins(fleet: &Fleet, console: &Url) -> Result<()> {
 }
 
 pub fn check_fleet(root: PathBuf, port: u16) -> Result<()> {
-    let (_, _, fleet) = configuration(root)?;
+    let (root, _, fleet) = configuration(root)?;
+    Vault::check(&root)?;
     check_origins(&fleet, &console_url(port))?;
     let mut local = 0;
     let mut resources = 0;
@@ -487,7 +488,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         storage: std::sync::Mutex::new(StorageStore::new(&root)),
         storage_checks: Semaphore::new(8),
         storage_nodes: fleet.machine.iter().map(|_| Semaphore::new(1)).collect(),
-        vault: Vault::new(&root),
+        vault: Vault::configured(&root)?,
         #[cfg(feature = "vault")]
         vault_edits: Arc::new(Semaphore::new(1)),
         root,
@@ -584,6 +585,24 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
             }),
         )
         .route(
+            "/vault-provider.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/vault-provider.js"),
+                )
+            }),
+        )
+        .route(
+            "/vault-provider.css",
+            get(|| async {
+                (
+                    [("content-type", "text/css; charset=utf-8")],
+                    include_str!("../web/vault-provider.css"),
+                )
+            }),
+        )
+        .route(
             "/skillstore-backup.js",
             get(|| async {
                 (
@@ -655,6 +674,9 @@ fn vault_error(error: vault::Error) -> Code {
         vault::Error::Missing => Code::NOT_FOUND,
         vault::Error::Locked => Code::LOCKED,
         vault::Error::Fault => Code::INTERNAL_SERVER_ERROR,
+        vault::Error::ProviderUnavailable => Code::SERVICE_UNAVAILABLE,
+        vault::Error::ProviderPolicy => Code::FORBIDDEN,
+        vault::Error::ProviderAbsent | vault::Error::ProviderRevoked { .. } => Code::NOT_FOUND,
     }
 }
 
@@ -677,29 +699,50 @@ async fn vault_edit(
     State(app): State<App>,
     Extension(session): Extension<VaultSession>,
     request: Result<Json<vault::Command>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<vault::Snapshot>, Code> {
-    let Json(request) = request.map_err(|rejection| rejection.status())?;
+) -> Result<Json<vault::Snapshot>, Response> {
+    let Json(request) = request.map_err(|rejection| rejection.status().into_response())?;
     if matches!(request, vault::Command::Lock {}) {
         return app
             .vault
             .execute(session.0, request, &app.fleet)
             .map(Json)
-            .map_err(vault_error);
+            .map_err(vault_edit_error);
     }
     let permit = app
         .vault_edits
         .clone()
         .try_acquire_owned()
-        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
+        .map_err(|_| Code::TOO_MANY_REQUESTS.into_response())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         app.vault
             .execute(session.0, request, &app.fleet)
             .map(Json)
-            .map_err(vault_error)
+            .map_err(vault_edit_error)
     })
     .await
-    .map_err(storage_error)?
+    .map_err(|_| Code::INTERNAL_SERVER_ERROR.into_response())?
+}
+
+#[cfg(feature = "vault")]
+fn vault_edit_error(error: vault::Error) -> Response {
+    if let vault::Error::ProviderRevoked { id, machines } = error {
+        let mut response = Code::NOT_FOUND.into_response();
+        response.headers_mut().insert(
+            "x-manager-vault-revoked-import",
+            axum::http::HeaderValue::from_str(&id.to_string()).expect("UUID header"),
+        );
+        if !machines.is_empty()
+            && machines.iter().all(|machine| crate::node::valid(machine))
+            && let Ok(value) = axum::http::HeaderValue::from_str(&machines.join(","))
+        {
+            response
+                .headers_mut()
+                .insert("x-manager-vault-affected-machines", value);
+        }
+        return response;
+    }
+    vault_error(error).into_response()
 }
 
 #[cfg(not(feature = "vault"))]

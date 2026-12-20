@@ -171,7 +171,7 @@ async fn load_key(dir: &Path, secret: SecretString) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn watch_parent(command: &mut Command) {
+pub(super) fn watch_parent(command: &mut Command) {
     let parent = std::process::id() as libc::pid_t;
     // SAFETY: the callback runs after fork and calls only async-signal-safe
     // system operations. Check for parent exit before setting the signal, too.
@@ -187,4 +187,4 @@ fn watch_parent(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn watch_parent(_: &mut Command) {}
+pub(super) fn watch_parent(_: &mut Command) {}

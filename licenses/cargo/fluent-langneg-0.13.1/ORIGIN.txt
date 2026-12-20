@@ -1,0 +1,2 @@
+LICENSE-APACHE  https://raw.githubusercontent.com/projectfluent/fluent-langneg-rs/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-APACHE  git-blob:8dada3edaf50dbc082c9a125058f25def75e625a
+LICENSE-MIT  https://raw.githubusercontent.com/projectfluent/fluent-langneg-rs/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-MIT  git-blob:00ec7a238dcd2fb765a6abc64ae43d80f0514140

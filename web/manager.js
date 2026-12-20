@@ -412,7 +412,7 @@
   }
   async function api(path, body) {
     const token = activeVaultSession();
-    const res = await fetch("/api/" + path, {
+    const request = fetch("/api/" + path, {
       method: body ? "POST" : "GET",
       cache: "no-store",
       redirect: "error",
@@ -424,6 +424,8 @@
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    body = undefined;
+    const res = await request;
     if (token && token === vaultSession && res.headers.get("X-Manager-Vault-Session-Status") === "ended") {
       setVaultSession("");
       if (path !== "vault") void refreshVaultInventory();
@@ -432,6 +434,10 @@
       const error = new Error(String(res.status));
       error.vaultBlocked = res.headers.get("X-Manager-Vault-SSH") === "unavailable";
       error.backupDisposition = res.headers.get("X-Manager-Backup-Disposition");
+      if (path === "vault" && res.headers.has("X-Manager-Vault-Revoked-Import")) {
+        error.providerRevoked = res.headers.get("X-Manager-Vault-Revoked-Import");
+        error.affectedMachines = res.headers.get("X-Manager-Vault-Affected-Machines")?.split(",") || [];
+      }
       throw error;
     }
     return res.json();
@@ -469,14 +475,22 @@
       body: '{"op":"lock"}',
     }).catch(() => {});
   }
-  async function requestVault(body) {
+  const providerFleetMutations = new Set(["approve_provider_refresh", "revoke_provider_import"]);
+  const providerFleetOperations = new Set([
+    "inspect_provider_item", "inspect_provider_refresh", "approve_provider_import",
+    ...providerFleetMutations,
+  ]);
+  async function requestVault(body, leftVault) {
     const current = session;
     const page = vaultPage;
     const original = activeVaultSession();
     const bearer = key;
     const started = performance.now();
+    const operation = body?.op;
+    const request = api("vault", body);
+    body = undefined;
     try {
-      const data = await api("vault", body);
+      const data = await request;
       if (current !== session || page !== vaultPage) {
         if (data.session) lockVaultSession(bearer, data.session);
         throw new Error("401");
@@ -491,27 +505,50 @@
       } else if (data.status !== "unlocked" && original === vaultSession) {
         setVaultSession("");
       }
+      if (data.status === "unlocked" && providerFleetMutations.has(operation)
+          && original && original === activeVaultSession() && leftVault?.()) {
+        // The departed Vault view will not refresh Fleet for this committed change.
+        void refreshVaultInventory();
+      }
       return data;
     } catch (error) {
-      if (current === session && page === vaultPage && error.message === "401") logout("Access key not accepted.");
-      if (current === session && page === vaultPage && error.message === "423" && original === vaultSession) setVaultSession("");
+      if (current !== session || page !== vaultPage) throw error;
+      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "423" && original === vaultSession) setVaultSession("");
+      if (original && original === activeVaultSession()) {
+        if (error.providerRevoked && error.affectedMachines.length) {
+          void refreshVaultInventory(error.affectedMachines);
+        } else if (error instanceof TypeError && providerFleetOperations.has(operation) && leftVault?.()) {
+          // The hidden Vault editor has gone away, but the provider may have committed.
+          void refreshVaultInventory();
+        }
+      }
       throw error;
     }
   }
-  async function refreshVaultInventory() {
+  let fleetRead = 0;
+  async function refreshVaultInventory(revokedMachines = []) {
     const current = session;
     const token = activeVaultSession();
     const started = Date.now();
     if (!key) return;
+    const request = ++fleetRead;
+    if (revokedMachines.length) {
+      const affected = new Set(revokedMachines);
+      fleet = fleet.map(machine => machine.vault_ssh && affected.has(machine.id)
+        ? {...machine, online: false, resources: []} : machine);
+      updateBindingObservations();
+      publishRefresh("");
+    }
     try {
       const data = await api("fleet");
-      if (session !== current || token !== vaultSession) return;
+      if (session !== current || token !== vaultSession || request !== fleetRead) return;
       absorbSource("fleet", data, started);
       publishRefresh("");
     } catch (error) {
-      if (session !== current || token !== vaultSession) return;
+      if (session !== current || token !== vaultSession || request !== fleetRead) return;
       if (error.message === "401") logout("Access key not accepted.");
-      else {
+      else if (!revokedMachines.length) {
         absorbSource("fleet", null, started);
         publishRefresh("");
       }
@@ -527,6 +564,7 @@
     if (busy || !key) return;
     const current = session;
     const vaultToken = activeVaultSession();
+    const request = ++fleetRead;
     const started = Date.now();
     const endpoints = Object.keys(sources);
     for (const name of endpoints) loading.add(name);
@@ -540,14 +578,14 @@
       let entering = false;
       try {
         const data = await api(name);
-        if (session !== current || (name === "fleet" && vaultSession !== vaultToken)) return;
+        if (session !== current || (name === "fleet" && (vaultSession !== vaultToken || request !== fleetRead))) return;
         entering = $("shell").hidden;
         absorbSource(name, data, started);
         $("login").hidden = true;
         $("shell").hidden = false;
         $("problem").textContent = "";
       } catch (error) {
-        if (session !== current || (name === "fleet" && vaultSession !== vaultToken)) return;
+        if (session !== current || (name === "fleet" && (vaultSession !== vaultToken || request !== fleetRead))) return;
         if (error.message === "401") {
           logout("Access key not accepted.");
           return;

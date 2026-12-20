@@ -1,0 +1,138 @@
+.vault-provider-section,
+.vault-provider-list,
+.vault-provider-facts {
+  min-inline-size: 0;
+}
+
+.vault-provider-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 10px;
+}
+
+.vault-provider-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.vault-provider-card > .vault-hint {
+  margin: 0;
+}
+
+.vault-provider-card-heading,
+.vault-provider-origin {
+  min-inline-size: 0;
+}
+
+.vault-provider-origin {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.vault-provider-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.vault-provider-time,
+.vault-provider-review-time {
+  margin: 0;
+  color: var(--muted);
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.vault-provider-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--text);
+  font-size: .88rem;
+}
+
+.vault-provider-feedback[data-tone="warning"] {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.vault-provider-feedback:empty,
+.vault-provider-review-time:empty,
+.vault-provider-time:empty {
+  display: none;
+}
+
+.vault-provider-facts {
+  display: grid;
+  gap: 5px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--subtle);
+}
+
+.vault-provider-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 9em) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: .87rem;
+}
+
+.vault-provider-fact dt {
+  color: var(--muted);
+}
+
+.vault-provider-fact dd {
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.vault-provider-dialog {
+  overscroll-behavior: contain;
+}
+
+.vault-provider-dialog .vault-dialog-actions > button {
+  min-block-size: 44px;
+}
+
+@media (max-width: 480px) {
+  .vault-provider-card .vault-card-title {
+    align-items: flex-start;
+  }
+
+  .vault-provider-card .vault-actions,
+  .vault-provider-record-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vault-provider-actions button,
+  .vault-provider-record-actions button {
+    min-inline-size: 0;
+    white-space: normal;
+  }
+
+  .vault-provider-fact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-height: 560px) {
+  .vault-provider-dialog .vault-dialog-actions {
+    position: sticky;
+    inset-block-end: -13px;
+    margin-block-end: -5px;
+    padding-block: 8px 5px;
+    background: var(--surface);
+  }
+}

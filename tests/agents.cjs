@@ -1221,8 +1221,13 @@ test(
         await asked;
         assert(await label.isVisible());
         assert.equal(await label.inputValue(), expectedLabel);
-        await label.focus();
-        await label.evaluate((input) => input.setSelectionRange(2, 7));
+        assert(await page.evaluate(() => {
+          const input = document.querySelector('#content input[data-policy-field="name"]');
+          if (!input || !input.getClientRects().length) return false;
+          input.focus();
+          input.setSelectionRange(2, 7);
+          return document.activeElement === input && input.selectionStart === 2 && input.selectionEnd === 7;
+        }));
         release();
         await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
         assert.equal(await label.inputValue(), expectedLabel);

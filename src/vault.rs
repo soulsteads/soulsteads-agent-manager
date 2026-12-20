@@ -49,6 +49,8 @@ impl From<Error> for SshRefusal {
 #[cfg(feature = "vault")]
 mod enabled;
 #[cfg(feature = "vault")]
+mod provider;
+#[cfg(feature = "vault")]
 mod ssh;
 #[cfg(feature = "vault")]
 pub(crate) use enabled::{Command, Error, Vault};
@@ -101,6 +103,12 @@ pub(crate) struct Snapshot {
     pub records: Vec<enabled::Record>,
     #[cfg(feature = "vault")]
     pub targets: Vec<enabled::Target>,
+    #[cfg(feature = "vault")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<enabled::ProviderCard>,
+    #[cfg(feature = "vault")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<enabled::ProviderReview>,
     #[cfg(not(feature = "vault"))]
     pub records: [(); 0],
     #[cfg(not(feature = "vault"))]
@@ -111,8 +119,12 @@ pub(crate) struct Snapshot {
 
 #[cfg(not(feature = "vault"))]
 impl Vault {
-    pub fn new(_: &std::path::Path) -> Self {
-        Self
+    pub fn configured(_: &std::path::Path) -> anyhow::Result<Self> {
+        Ok(Self)
+    }
+
+    pub fn check(_: &std::path::Path) -> anyhow::Result<()> {
+        Ok(())
     }
 
     pub fn snapshot(&self, _: Option<Uuid>, _: &crate::transport::Fleet) -> Snapshot {

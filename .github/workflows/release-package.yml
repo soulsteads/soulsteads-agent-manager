@@ -1,0 +1,86 @@
+name: Manager native packages
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Manager package (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            kernel: Linux
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+            kernel: Linux
+            machine: aarch64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+            kernel: Darwin
+            machine: x86_64
+          - runner: macos-15
+            platform: macos-arm64
+            kernel: Darwin
+            machine: arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build exact Manager release
+        shell: bash
+        env:
+          KERNEL: ${{ matrix.kernel }}
+          MACHINE: ${{ matrix.machine }}
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -s)" = "$KERNEL"
+          test "$(uname -m)" = "$MACHINE"
+          rustc --version
+          cargo build --release --locked --bin soulsteads-agent-manager
+      - name: Package and exercise the unpacked CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          bash scripts/package-release.sh target/release/soulsteads-agent-manager dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: manager-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  collect:
+    name: Verify complete Manager asset set
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: manager-*
+          path: matrix
+      - run: python3 scripts/collect-release.py matrix release-assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: manager-release-assets
+          path: release-assets/
+          if-no-files-found: error

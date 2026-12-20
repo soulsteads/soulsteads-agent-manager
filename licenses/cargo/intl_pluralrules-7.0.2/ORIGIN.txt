@@ -1,0 +1,2 @@
+LICENSE-APACHE  https://raw.githubusercontent.com/zbraniecki/pluralrules/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-APACHE  git-blob:1b5ec8b78e237b5c3b3d812a7c0a6589d0f7161d
+LICENSE-MIT  https://raw.githubusercontent.com/zbraniecki/pluralrules/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-MIT  git-blob:31aa79387f27e730e33d871925e152e35e428031

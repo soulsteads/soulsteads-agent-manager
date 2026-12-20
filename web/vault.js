@@ -33,8 +33,8 @@ function createManagerVault(section, {api, refreshFleet}) {
     const control = el("button", text, className);
     control.type = "button";
     if (focusKey) control.dataset.vaultFocus = focusKey;
-    if (action) control.onclick = () => { if (!flight) action(control); };
-    if (flight) control.setAttribute("aria-disabled", "true");
+    if (action) control.onclick = () => { if (!flight && !providerFlight) action(control); };
+    if (flight || providerFlight) control.setAttribute("aria-disabled", "true");
     return control;
   }
 
@@ -73,6 +73,7 @@ function createManagerVault(section, {api, refreshFleet}) {
 
   let visible = false, epoch = 0, identity = 0;
   let snapshot = null, status = "loading", deadline = 0, timer = 0, flight = null;
+  let providerFlight = null;
   let screenKey = "", clearScreenSecret = () => {}, draft = null;
 
   const statusText = el("strong");
@@ -86,10 +87,17 @@ function createManagerVault(section, {api, refreshFleet}) {
     block("div", "vault-status-main", el("span", "Vault status", "vault-label"), statusText, expiry),
     toolbarActions);
   const content = el("div", null, "vault-content");
+  const providerHost = el("div", null, "vault-provider-host");
+  providerHost.hidden = true;
   const dialog = el("dialog", null, "vault-dialog");
   dialog.setAttribute("aria-labelledby", "vault-dialog-title");
   dialog.setAttribute("aria-describedby", "vault-dialog-description");
-  section.append(block("div", "vault-shell", statusBox, notice, content), dialog);
+  section.append(block("div", "vault-shell", statusBox, notice, content, providerHost), dialog);
+  const providerUi = window.ManagerVaultProviders?.create(providerHost, {
+    api: providerApi,
+    refreshVault: next => next ? undefined : refresh(),
+    refreshFleet,
+  });
 
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
@@ -129,6 +137,7 @@ function createManagerVault(section, {api, refreshFleet}) {
   function setBusy(blocked) {
     content.setAttribute("aria-busy", String(blocked));
     for (const control of section.querySelectorAll("button:not([data-vault-cancel])")) {
+      if (providerHost.contains(control) || control.closest("[data-vault-provider-action]")) continue;
       if (blocked) control.setAttribute("aria-disabled", "true");
       else control.removeAttribute("aria-disabled");
     }
@@ -165,6 +174,11 @@ function createManagerVault(section, {api, refreshFleet}) {
     if (next.status === "unlocked"
         && (!Number.isFinite(next.expires_in_seconds) || !Array.isArray(next.records) || !Array.isArray(next.targets))) {
       throw new Error("response");
+    }
+    if (next.status === "unlocked" && snapshot) {
+      const revoked = new Set(next.records.filter(record => record.source?.state === "revoked").map(record => record.id));
+      const affected = snapshot.targets.filter(target => revoked.has(target.credential_id)).map(target => target.machine);
+      if (affected.length) void Promise.resolve().then(() => refreshFleet(affected)).catch(() => {});
     }
     status = next.status;
     snapshot = status === "unlocked" ? next : null;
@@ -236,7 +250,7 @@ function createManagerVault(section, {api, refreshFleet}) {
   }
 
   function send(body) {
-    if (!visible || flight) return;
+    if (!visible || flight || providerFlight) return;
     const stamp = epoch;
     const session = identity;
     const priorStatus = status;
@@ -275,11 +289,53 @@ function createManagerVault(section, {api, refreshFleet}) {
     flight = task;
     if (draft) draft.cancel.textContent = "Close";
     setBusy(true);
+    return task;
+  }
+
+  function providerApi(body) {
+    if (!visible || status !== "unlocked") return Promise.reject(new Error("423"));
+    if (flight || providerFlight) return Promise.reject(new Error("429"));
+    announce("");
+    const stamp = epoch;
+    const started = performance.now();
+    const operation = body?.op;
+    const request = api(body, () => epoch !== stamp);
+    body = undefined;
+    const task = Promise.resolve(request).then(next => {
+      if (!visible || stamp !== epoch) throw new Error("423");
+      accept(next, performance.now() - started);
+      render();
+      return next;
+    }).catch(error => {
+      if (visible && stamp === epoch && error.providerRevoked && snapshot) {
+        const revoked = error.providerRevoked;
+        snapshot = {...snapshot, review: undefined,
+          records: snapshot.records.map(record => record.id === revoked && record.source
+            ? {...record, fingerprint: null, revision: null, source: {...record.source, state: "revoked"}} : record),
+          targets: snapshot.targets.map(target => target.credential_id === revoked
+            ? {...target, credential_id: null, revision: null} : target),
+        };
+        render();
+      }
+      if (visible && stamp === epoch && error.message === "423") {
+        failure(operation ? {op: operation} : undefined, error);
+        render();
+      }
+      throw error;
+    }).finally(() => {
+      if (providerFlight === task) {
+        providerFlight = null;
+        setBusy(Boolean(flight));
+      }
+    });
+    providerFlight = task;
+    setBusy(true);
+    return task;
   }
 
   function refresh() {
-    if (!visible || flight) return;
-    send();
+    if (!visible || flight || providerFlight) return;
+    return send();
   }
 
   function credentialInput(kind, id) {
@@ -304,7 +360,7 @@ function createManagerVault(section, {api, refreshFleet}) {
     };
     control.addEventListener("paste", event => {
       event.preventDefault();
-      if (flight) return;
+      if (flight || providerFlight) return;
       clear();
       const value = event.clipboardData?.getData("text/plain") || "";
       if (!value || size.encode(value).length > 16_384) {
@@ -474,18 +530,38 @@ function createManagerVault(section, {api, refreshFleet}) {
   }
 
   function recordCard(record, boundTargets) {
-    const actions = block("div", "vault-actions", button("Rotate", opener => openRotate(opener, record, boundTargets.length),
-      "vault-secondary", "rotate-" + record.id));
-    if (!boundTargets.length) {
+    const title = el("h3", record.label);
+    title.tabIndex = -1;
+    title.dataset.vaultFocus = "credential-" + record.id;
+    const actions = block("div", "vault-actions");
+    if (!record.source) {
+      actions.append(button("Rotate", opener => openRotate(opener, record, boundTargets.length),
+        "vault-secondary", "rotate-" + record.id));
+    } else {
+      const controls = providerUi?.recordActions?.(record, boundTargets.length);
+      if (controls) {
+        controls.dataset.vaultProviderAction = "";
+        actions.append(controls);
+      }
+    }
+    if (record.revision && !boundTargets.length && (!record.source || record.source.state === "revoked")) {
       actions.append(button("Delete", opener => openDelete(opener, record), "vault-text-danger", "delete-" + record.id));
     }
     const facts = [];
     if (record.fingerprint) facts.push(note("Key fingerprint", record.fingerprint, true));
     if (Number.isFinite(record.updated_ms)) facts.push(note("Updated", displayTime.format(record.updated_ms)));
+    if (record.source) {
+      const provider = snapshot.providers?.find(item => item.id === record.source.provider);
+      facts.push(note("Provider", provider?.label || record.source.provider));
+      facts.push(note("Source item", "…" + record.source.item_suffix));
+      if (Number.isFinite(record.source.refreshed_ms)) facts.push(note("Last refreshed", displayTime.format(record.source.refreshed_ms)));
+    }
     if (boundTargets.length) facts.push(note("SSH bindings", boundTargets.map(target => target.machine).join(", ")));
     const card = block("article", "vault-card",
-      block("div", "vault-card-title", el("h3", record.label), el("span", kindName(record.kind), "vault-chip")),
+      block("div", "vault-card-title", title, el("span", kindName(record.kind), "vault-chip")),
       block("dl", "vault-facts", ...facts));
+    if (record.source?.state === "revoked") card.append(el("p", "Provider import revoked.", "vault-hint"));
+    if (record.source?.state === "policy_changed") card.append(el("p", "Provider policy changed. Revoke this import before replacing it.", "vault-hint"));
     if (boundTargets.length) card.append(el("p", "Revoke its SSH bindings before deleting this credential.", "vault-hint"));
     card.append(actions);
     return card;
@@ -522,7 +598,7 @@ function createManagerVault(section, {api, refreshFleet}) {
 
   function unlocked() {
     const records = new Map(snapshot.records.map(record => [record.id, record]));
-    const keys = snapshot.records.filter(record => record.kind === SSH);
+    const keys = snapshot.records.filter(record => record.kind === SSH && (!record.source || record.source.state === "active"));
     const bindings = new Map();
     for (const target of snapshot.targets) {
       if (!bindings.has(target.credential_id)) bindings.set(target.credential_id, []);
@@ -589,8 +665,12 @@ function createManagerVault(section, {api, refreshFleet}) {
     const key = active?.dataset.vaultFocus;
     statusText.textContent = states[status];
     statusBox.dataset.state = status;
+    providerHost.hidden = !providerUi || status !== "unlocked";
+    if (!providerHost.hidden) providerUi.show(snapshot);
+    else providerUi?.leave();
     if (status !== "unlocked") expiry.textContent = "";
-    const signature = JSON.stringify([status, snapshot?.records, snapshot?.targets]);
+    const signature = JSON.stringify([status, snapshot?.records, snapshot?.targets,
+      snapshot?.providers?.map(({id, label}) => [id, label])]);
     if (screenKey !== signature) {
       screenKey = signature;
       clearScreenSecret();
@@ -606,7 +686,7 @@ function createManagerVault(section, {api, refreshFleet}) {
       else content.replaceChildren();
       if (hadFocus && !active.isConnected) focusKey(key);
     }
-    setBusy(Boolean(flight));
+    setBusy(Boolean(flight || providerFlight));
   }
 
   return {
@@ -618,8 +698,8 @@ function createManagerVault(section, {api, refreshFleet}) {
       snapshot = null;
       announce("");
       render();
-      if (flight) {
-        void flight.then(() => { if (visible && epoch === stamp) refresh(); });
+      if (flight || providerFlight) {
+        void (flight || providerFlight).catch(() => {}).then(() => { if (visible && epoch === stamp) refresh(); });
       } else refresh();
     },
     refresh,
@@ -627,6 +707,7 @@ function createManagerVault(section, {api, refreshFleet}) {
       visible = false;
       epoch++;
       clearSecrets();
+      providerUi?.leave();
       closeDraft();
       clearInterval(timer);
       status = "loading";
@@ -639,6 +720,8 @@ function createManagerVault(section, {api, refreshFleet}) {
       identity++;
       this.leave();
       flight = null;
+      providerFlight = null;
+      providerUi?.clear();
       setBusy(false);
     },
   };

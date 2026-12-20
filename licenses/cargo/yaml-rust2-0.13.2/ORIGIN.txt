@@ -1,0 +1,2 @@
+Apache-LICENSE  https://raw.githubusercontent.com/Ethiraric/yaml-rust2/9e837cf162ea7869608b27eaf82ecbb656baebe8/Apache-LICENSE  git-blob:b9025b5bd668da02152a61fc854a2e2c1b4a0bc7
+MIT-LICENSE  https://raw.githubusercontent.com/Ethiraric/yaml-rust2/9e837cf162ea7869608b27eaf82ecbb656baebe8/MIT-LICENSE  git-blob:91b81ae66935e4e84da80d78c52ca54eaa278e77

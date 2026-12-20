@@ -17,6 +17,8 @@ Already cloned? Run `bash install.sh` from a trusted checkout as the account tha
 
 Use `bash install.sh --port 8770` to pick a different loopback port (1024–65535). Already have a compatible build? `bash install.sh --binary "$(command -v soulsteads-agent-manager)"` copies that trusted binary instead of compiling. Updating the original later does not change the service copy.
 
+For a release archive or Debian package, follow the [packaged install guide](packaged-install.md).
+
 ### Homebrew (macOS and Linux)
 
 Prefer just the CLI? With SSH access to this private repository, review the [formula](../Formula/soulsteads-agent-manager.rb), then build from `main`:
