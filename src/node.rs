@@ -1,4 +1,5 @@
 use crate::disk::{self, Enrollment};
+use crate::docker;
 use crate::hermes::{self, Discovery, Root};
 use crate::skillstore_backup::{self, Call as BackupCall};
 use crate::skillstore_install::{self, InstallPolicy, Operation as InstallOperation};
@@ -31,6 +32,7 @@ struct Policy {
     skillstore_backup: Vec<skillstore_backup::Enrollment>,
     #[serde(default)]
     storage: Vec<Enrollment>,
+    docker: Option<docker::Enrollment>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +70,10 @@ pub enum Request {
     },
     Storage {
         node: String,
+    },
+    Docker {
+        node: String,
+        request: docker::Operation,
     },
     DiscoverHermes {
         node: String,
@@ -466,6 +472,24 @@ pub(crate) fn storage(file: &Path, node: &str) -> Result<disk::Reply> {
     Ok(reply)
 }
 
+pub(crate) async fn containers(
+    file: &Path,
+    node: &str,
+    request: docker::Operation,
+) -> docker::Reply {
+    let effect = matches!(request, docker::Operation::Act { .. });
+    let policy = std::path::absolute(file)
+        .map_err(anyhow::Error::from)
+        .and_then(|path| crate::policy_edit::RetainedPolicy::for_operation(&path, effect))
+        .and_then(|retained| Ok((parse_policy(&retained.text, node)?.docker, retained)));
+    match policy {
+        Ok((enrollment, retained)) => {
+            docker::dispatch(node, Ok(enrollment), request, || retained.recheck().is_ok()).await
+        }
+        Err(error) => docker::dispatch(node, Err(error), request, || false).await,
+    }
+}
+
 fn validate(policy: &Policy, node: &str) -> Result<()> {
     ensure!(
         valid(node)
@@ -475,6 +499,9 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
     );
     hermes::validate_roots(&policy.hermes_root)?;
     disk::validate(&policy.storage)?;
+    if let Some(docker) = &policy.docker {
+        docker.validate()?;
+    }
     skillstore_backup::validate(&policy.skillstore_backup, &policy.hermes_root)?;
     if let Some(install) = &policy.skillstore_install {
         skillstore_install::validate(install)?;
@@ -622,6 +649,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
     let node = match &request {
         Request::Inventory { node } | Request::Act { node, .. } => node.clone(),
         Request::Storage { .. }
+        | Request::Docker { .. }
         | Request::DiscoverHermes { .. }
         | Request::SkillstoreInstall { .. }
         | Request::SkillstoreBackup { .. } => {
@@ -641,6 +669,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
             .await?;
         }
         Request::Storage { .. }
+        | Request::Docker { .. }
         | Request::DiscoverHermes { .. }
         | Request::SkillstoreInstall { .. }
         | Request::SkillstoreBackup { .. } => unreachable!(),

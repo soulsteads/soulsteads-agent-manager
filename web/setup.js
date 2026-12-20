@@ -1,6 +1,6 @@
 "use strict";
 // Plans stay in the operator's browser. No SSH destination, path or command is sent to the API.
-function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessaging, skillstoreInstaller) {
+function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessaging, skillstoreInstaller, viewContainers) {
   const tasks = {
     register: "Register machine or component",
     hermes: "Add a Hermes profile",
@@ -13,6 +13,7 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     launch: "Review launch choices",
     skillstore: "Install Skillstore",
     storage: "Enroll a filesystem",
+    docker: "Enroll Docker containers",
   };
   const registration = { new: "New machine", existing: "Existing machine" };
   const fields = {
@@ -61,6 +62,7 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
   const layout = {
     skillstore: [],
     storage: [],
+    docker: [],
     launch: [],
     create: ["name", "runtime", "dest", "cli"],
     import: ["source", "profile", "name", "runtime", "dest", "cli"],
@@ -69,6 +71,7 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     restore: ["archive", "sha", "dest", "cli"],
     move: ["home", "archive", "dest", "cli", "transfer", "received", "sha"],
   };
+  const guideOnly = ["launch", "skillstore", "storage", "docker"];
   const element = (tag, t) => {
     const e = document.createElement(tag);
     if (t) e.textContent = t;
@@ -164,8 +167,8 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     clearPlan();
     refreshInstaller = null;
     inputs.replaceChildren();
-    introduction.hidden = task.value === "skillstore";
-    submit.hidden = ["launch", "skillstore", "storage"].includes(task.value);
+    introduction.hidden = task.value === "skillstore" || task.value === "docker";
+    submit.hidden = guideOnly.includes(task.value);
     if (task.value === "skillstore") {
       refreshInstaller = skillstoreInstaller(plan, installDefaults);
       installDefaults = undefined;
@@ -183,6 +186,45 @@ label = "System disk"
 path = "/"`),
         element("h2", "3 · Validate and check storage"),
         element("p", "Run the active helper’s check-policy command on the staging copy. Keep a backup, then install the validated policy on the owning machine and open Storage. Remove the storage entries before downgrading a helper."),
+      );
+      return;
+    }
+    if (task.value === "docker") {
+      const details = element("details");
+      const containers = element("button", "View Containers");
+      containers.type = "button";
+      containers.onclick = viewContainers;
+      details.append(
+        element("summary", "Grant exact lifecycle actions after observation works"),
+        element("p", "Find the intended container’s full ID in Containers. Add a grant for that ID to a new staging copy. Include only the actions you want to allow. A same-name replacement needs its own grant."),
+        element("pre", `[[docker.control]]
+id = "<full 64-character lowercase Docker container ID>"
+actions = ["start"]`),
+        element("p", "Repeat the staged and active inventory checks for each policy change. Confirm the exact container shows the intended actions for its current state."),
+      );
+      plan.append(
+        element("h2", "Choose the Docker engine"),
+        element("p", "Use a trusted Docker Unix socket that supports Engine API 1.44. Its permissions must allow the account running the installed helper to connect. Rootful Docker socket access is privileged. For an SSH machine, use the executable, Unix account and policy path from its restricted command."),
+        element("h2", "Stage read-only observation"),
+        element("p", "Work on the owning machine as the helper’s Unix account. Make a staging copy next to the installed node policy and preserve its existing entries. Use mode 0600 for the file and mode 0700 for its parent directory. The helper account must own both."),
+        element("p", "Use an absolute path with no symlinks. The policy file must have a single hard link. Each directory on that path must belong to root or the helper account and block group and other writes. Root-owned sticky ancestors are allowed."),
+        element("p", "Set the socket to its actual path on that machine. Leave lifecycle grants for the final step."),
+        element("pre", `[docker]
+observe = true
+socket = "/run/docker.sock"`),
+        element("h2", "Check the staged policy and engine"),
+        element("p", "Before running the example, replace the paths and machine ID with those for the chosen machine. The first command checks policy structure and grants. The second checks whether the installed helper can use the file and read the engine."),
+        element("pre", `manager=/path/to/installed/soulsteads-agent-manager
+machine=local
+policy=/path/to/private/staged-node.toml
+"$manager" check-policy "$machine" "$policy" &&
+printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine" |
+  "$manager" node "$policy"`),
+        element("p", "Look for \"ready\" at response.report.status for the intended machine before continuing. If you see policy_unavailable, check the file, directory and ancestor ownership and modes. If you see permission_denied or unavailable, check the owner’s socket access and the engine."),
+        element("h2", "Activate and verify observation"),
+        element("p", "Keep a private copy of the former policy, then install the staged file at the configured path. Set policy to that exact active path and repeat the read-only inventory request. Open Containers, select Refresh and expand Machine coverage. Confirm this machine is reporting before granting lifecycle actions."),
+        details,
+        containers,
       );
       return;
     }
@@ -242,16 +284,17 @@ path = "/"`),
   task.onchange = reset;
   if (defaults?.kind === "hermes") task.value = "hermes";
   if (defaults?.kind === "storage") task.value = "storage";
+  if (defaults?.kind === "docker") task.value = "docker";
   if (defaults?.skillstore) task.value = "skillstore";
   reset();
   form.oninput = (event) => {
-    if (["launch", "skillstore", "storage"].includes(task.value)) return;
+    if (guideOnly.includes(task.value)) return;
     clearPlan();
     if (task.value === "hermes" && event.target.name === "node") checkHelper();
   };
   form.onsubmit = (e) => {
     e.preventDefault();
-    if (["launch", "skillstore", "storage"].includes(task.value)) return;
+    if (guideOnly.includes(task.value)) return;
     clearPlan();
     const v = Object.fromEntries(new FormData(form)),
       mode = task.value;

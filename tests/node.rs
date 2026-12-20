@@ -2,13 +2,20 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
+    os::unix::fs::PermissionsExt,
+    path::Path,
     process::{Command, Stdio},
 };
 
 fn node(config: &str, request: Value) -> Option<Value> {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("node.toml");
+    let file = dir.path().canonicalize().unwrap().join("node.toml");
     fs::write(&file, config).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    request_node(&file, request)
+}
+
+fn request_node(file: &Path, request: Value) -> Option<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_soulsteads-agent-manager"))
         .arg("node")
         .arg(file)
@@ -94,4 +101,66 @@ fn checks_are_target_bound_and_output_free() {
         "refused"
     );
     assert!(!reply.to_string().contains("private-marker"));
+}
+
+#[test]
+fn docker_is_opt_in_and_its_policy_grants_are_exact() {
+    let policy = "id='local'\n[[resource]]\nid='console'\nkind='manager'\nport=7810\n";
+    let request = json!({"op":"docker","node":"local","request":{"kind":"inventory"}});
+    let observe = |policy: &str| {
+        node(policy, request.clone()).unwrap()["response"]["report"]["status"].clone()
+    };
+    assert_eq!(observe(policy), "not_enrolled");
+    let enrollment = "\n[docker]\nsocket='/nonexistent-operator-fixture/engine.sock'\n";
+    let disabled = format!("{policy}{enrollment}");
+    assert_eq!(observe(&disabled), "not_enrolled");
+    let enabled = format!("{disabled}observe=true\n");
+    assert_eq!(observe(&enabled), "unavailable");
+    for grant in [
+        "[[docker.control]]\nid='short-id'\nactions=['start']\n".into(),
+        format!(
+            "[[docker.control]]\nid='{}'\nactions=['start','start']\n",
+            "a".repeat(64)
+        ),
+        format!(
+            "[[docker.control]]\nid='{}'\nactions=['exec']\n",
+            "a".repeat(64)
+        ),
+    ] {
+        assert_eq!(observe(&format!("{enabled}{grant}")), "policy_unavailable");
+    }
+    assert!(
+        node(
+            &enabled,
+            json!({
+                "op":"docker","node":"local","request":{"kind":"inventory","socket":"private.sock"}
+            })
+        )
+        .is_none()
+    );
+    let action = json!({"op":"docker","node":"local","request":{
+        "kind":"act","id":"a".repeat(64),"revision":"b".repeat(64),"action":"restart",
+        "ticket":"00000000-0000-4000-8000-000000000001"
+    }});
+    let reply = node(&enabled, action).unwrap();
+    assert_eq!(reply["response"]["outcome"], "refused");
+    assert_eq!(reply["response"]["id"], "a".repeat(64));
+}
+
+#[test]
+fn docker_refuses_a_policy_writable_by_other_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().canonicalize().unwrap().join("node.toml");
+    fs::write(&file, "id='local'\n[[resource]]\nid='console'\nkind='manager'\nport=7810\n[docker]\nobserve=true\nsocket='/nonexistent-operator-fixture/engine.sock'\n").unwrap();
+    let request = json!({"op":"docker","node":"local","request":{"kind":"inventory"}});
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        request_node(&file, request.clone()).unwrap()["response"]["report"]["status"],
+        "unavailable"
+    );
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+    assert_eq!(
+        request_node(&file, request).unwrap()["response"]["report"]["status"],
+        "policy_unavailable"
+    );
 }

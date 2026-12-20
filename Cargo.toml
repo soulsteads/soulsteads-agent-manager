@@ -19,6 +19,9 @@ base64 = { version = "0.23", optional = true }
 anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }

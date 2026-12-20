@@ -1,3 +1,4 @@
+mod containers;
 mod skillstore_backup;
 use crate::{
     disk::{MachineReport, Sample, Store as StorageStore},
@@ -29,6 +30,7 @@ struct Manager {
     host: String,
     auth: String,
     readers: Semaphore,
+    container_readers: Semaphore,
     discovery_readers: Semaphore,
     install_readers: Arc<Semaphore>,
     backup: skillstore_backup::BackupState,
@@ -214,7 +216,8 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
     let same_origin = h.get("origin").is_some_and(|v| v == origin.as_str());
     let protected_write = req.method() == axum::http::Method::POST
         && (req.uri().path() == "/api/vault"
-            || req.uri().path().starts_with("/api/skillstore-backup/"));
+            || req.uri().path().starts_with("/api/skillstore-backup/")
+            || req.uri().path().starts_with("/api/containers/"));
     let mut session = None;
     let mut res = if h.get("host").is_none_or(|v| v != app.host.as_str())
         || ((h.contains_key("origin") || protected_write) && !same_origin)
@@ -492,6 +495,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         host: host.to_owned(),
         auth: format!("Bearer {key}"),
         readers: Semaphore::new(2),
+        container_readers: Semaphore::new(2),
         discovery_readers: Semaphore::new(2),
         install_readers: Arc::new(Semaphore::new(2)),
         backup: skillstore_backup::BackupState::new(),
@@ -632,6 +636,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .route("/api/act", axum::routing::post(act))
         .route("/api/history", get(history))
         .merge(vault_api)
+        .merge(containers::routes())
         .merge(skillstore_backup::routes())
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(app.clone(), gate))

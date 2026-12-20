@@ -1,4 +1,5 @@
 mod disk;
+mod docker;
 mod hermes;
 mod journal;
 mod node;
@@ -145,6 +146,9 @@ async fn main() -> Result<()> {
                 }
                 node::Request::Storage { node } => {
                     serde_json::to_string(&node::storage(&config, &node)?)?
+                }
+                node::Request::Docker { node, request } => {
+                    serde_json::to_string(&node::containers(&config, &node, request).await)?
                 }
                 node::Request::SkillstoreInstall { node, request } => {
                     serde_json::to_string(&node::skillstore_install(&config, &node, request)?)?

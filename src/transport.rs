@@ -1,4 +1,5 @@
 mod backup;
+mod docker;
 use crate::hermes::{Discovery, Review};
 use crate::node::{
     INVENTORY_PROBE_BUDGET, MAX_INVENTORY_RESOURCES, Reply, Request, read_regular_file, valid,
@@ -350,6 +351,28 @@ pub(crate) fn spawn_exchange(cmd: &mut Command) -> std::io::Result<Child> {
         .spawn()
 }
 
+#[derive(Debug)]
+struct NodeFailed;
+
+impl std::fmt::Display for NodeFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("node failed")
+    }
+}
+
+impl std::error::Error for NodeFailed {}
+
+#[derive(Debug)]
+struct NodeReplyTooLarge;
+
+impl std::fmt::Display for NodeReplyTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("node response too large")
+    }
+}
+
+impl std::error::Error for NodeReplyTooLarge {}
+
 pub(crate) async fn exchange_child(
     mut child: Child,
     req: Request,
@@ -375,10 +398,8 @@ pub(crate) async fn exchange_child(
             .take((limit + 1) as u64)
             .read_to_end(&mut bytes)
             .await?;
-        ensure!(
-            bytes.len() <= limit && child.wait().await?.success(),
-            "node failed"
-        );
+        ensure!(bytes.len() <= limit, NodeReplyTooLarge);
+        ensure!(child.wait().await?.success(), NodeFailed);
         Ok(bytes)
     })
     .await?

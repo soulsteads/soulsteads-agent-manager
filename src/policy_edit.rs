@@ -193,6 +193,10 @@ impl RetainedPolicy {
         Self::open(path, Some(false))
     }
 
+    pub(crate) fn for_operation(path: &Path, effect: bool) -> Result<Self> {
+        Self::open(path, effect.then_some(true))
+    }
+
     pub(crate) fn recheck(&self) -> Result<()> {
         let active = Location::physical(&self.path, true)?;
         ensure!(
@@ -212,7 +216,7 @@ pub(crate) fn with_install_policy<T>(
     lock: bool,
     operation: impl FnOnce(&str) -> Result<T>,
 ) -> Result<T> {
-    let retained = RetainedPolicy::open(path, lock.then_some(true))?;
+    let retained = RetainedPolicy::for_operation(path, lock)?;
     operation(&retained.text)
 }
 

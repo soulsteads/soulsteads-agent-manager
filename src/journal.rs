@@ -62,6 +62,30 @@ impl Journal {
             ticket,
         )
     }
+    pub(crate) fn begin_container(
+        &self,
+        node: &str,
+        id: &str,
+        revision: &str,
+        action: crate::docker::Action,
+        ticket: Uuid,
+    ) -> Result<bool> {
+        self.admit(node, id, revision, action.receipt_action(), ticket)
+    }
+
+    pub(crate) fn container_receipt(&self, node: &str, ticket: Uuid) -> Result<Option<Value>> {
+        self.reconcile_failed()?;
+        Ok(self.db.query_row(
+            "SELECT id,revision,action,outcome,time FROM activity
+             WHERE ticket=? AND node=? AND action IN ('container_start','container_stop','container_restart')",
+            params![ticket.to_string(), node], |r| Ok(json!({
+                "ticket":ticket,"node":node,"id":r.get::<_,String>(0)?,
+                "revision":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
+                "outcome":r.get::<_,String>(3)?,"time":r.get::<_,i64>(4)?,
+            })),
+        ).optional()?)
+    }
+
     fn admit(
         &self,
         node: &str,
@@ -72,14 +96,18 @@ impl Journal {
     ) -> Result<bool> {
         self.reconcile_failed()?;
         Ok(self.db.execute(
-            "INSERT OR IGNORE INTO activity SELECT ?,unixepoch(),?,?,?,?,'pending'
-             WHERE NOT EXISTS (SELECT 1 FROM backup_operation WHERE ticket=?)
-               AND (? != 'install_skillstore' OR (
-                 NOT EXISTS (SELECT 1 FROM activity WHERE node=? AND action='install_skillstore' AND outcome='unknown')
+            "INSERT OR IGNORE INTO activity SELECT ?1,unixepoch(),?2,?3,?4,?5,'pending'
+             WHERE NOT EXISTS (SELECT 1 FROM backup_operation WHERE ticket=?1)
+               AND (?5 != 'install_skillstore' OR (
+                 NOT EXISTS (SELECT 1 FROM activity WHERE node=?2 AND action='install_skillstore' AND outcome='unknown')
                  AND NOT EXISTS (SELECT 1 FROM backup_operation o JOIN backup_item i ON i.ticket=o.ticket
-                                  WHERE o.node=? AND i.state='pending')
+                                  WHERE o.node=?2 AND i.state='pending')
+               ))
+               AND (?5 NOT IN ('container_start','container_stop','container_restart') OR (
+                 NOT EXISTS (SELECT 1 FROM activity
+                             WHERE node=?2 AND id=?3 AND revision=?4 AND action=?5 AND outcome='unknown')
                ))",
-            params![ticket.to_string(),node,id,revision,action,ticket.to_string(),action,node,node],
+            params![ticket.to_string(),node,id,revision,action],
         )? == 1)
     }
     pub fn latest_install(&self, node: &str) -> Result<Option<Value>> {
@@ -165,6 +193,55 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_pending_receipt_recovers_as_unknown_without_replay() {
+        use crate::docker::Action;
+        let root = tempfile::tempdir().unwrap();
+        let ticket = Uuid::from_u128(19);
+        let retry = Uuid::from_u128(20);
+        let id = "a".repeat(64);
+        let revision = "b".repeat(64);
+        {
+            let journal = Journal::open(root.path()).unwrap();
+            assert!(
+                journal
+                    .begin_container("local", &id, &revision, Action::Start, ticket)
+                    .unwrap()
+            );
+            assert!(
+                !journal
+                    .begin_container("local", &id, &revision, Action::Stop, retry)
+                    .unwrap()
+            );
+            assert_eq!(
+                journal.container_receipt("local", ticket).unwrap().unwrap()["outcome"],
+                "pending"
+            );
+        }
+        let journal = Journal::open(root.path()).unwrap();
+        assert!(journal.container_receipt("ssh", ticket).unwrap().is_none());
+        let receipt = journal.container_receipt("local", ticket).unwrap().unwrap();
+        assert_eq!(receipt["outcome"], "unknown");
+        assert_eq!(receipt["id"], id);
+        assert_eq!(receipt["revision"], revision);
+        assert_eq!(receipt["action"], "container_start");
+        assert!(
+            !journal
+                .begin_container("local", &id, &revision, Action::Start, retry)
+                .unwrap()
+        );
+        assert!(
+            !journal
+                .begin_container("local", &id, &"c".repeat(64), Action::Start, ticket)
+                .unwrap()
+        );
+        assert!(
+            journal
+                .begin_container("local", &id, &"c".repeat(64), Action::Start, retry)
+                .unwrap()
+        );
+    }
 
     #[test]
     fn cancellation_before_dispatch_removes_only_the_new_pending_receipt() {
