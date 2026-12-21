@@ -84,6 +84,8 @@ async function go() {
       assert.equal((await fetch(url + "/api/fleet", { headers: { authorization: "Bearer " + key } })).status, 200);
       await page.getByLabel("Username", { exact: true }).fill("owner");
       await page.getByLabel("Password", { exact: true }).fill(password);
+      // A fast sign-out can finish inside the 500 ms login cooldown.
+      await delay();
       request = page.waitForRequest(r => r.url() === `${url}/api/fleet`);
       await signIn.click();
       await page.locator("#shell").waitFor({ state: "visible" });
