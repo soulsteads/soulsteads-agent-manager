@@ -187,7 +187,8 @@ async fn install_confirm(
             .and_then(|reply| {
                 ensure!(
                     reply.outcome != InstallOutcome::Verified
-                        || reply.artifact_sha256 == preview.artifact_sha256,
+                        || (reply.artifact_sha256 == preview.artifact_sha256
+                            && reply.replaces_sha256 == preview.replaces_sha256),
                     "verified installation differs from the reviewed artifact"
                 );
                 Ok(reply)

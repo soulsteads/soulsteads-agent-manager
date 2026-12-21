@@ -230,6 +230,10 @@ impl Machine {
             reply.node == self.id
                 && reply.ticket == ticket
                 && valid_revision(&reply.artifact_sha256)
+                && reply
+                    .replaces_sha256
+                    .as_deref()
+                    .is_none_or(|pin| valid_revision(pin) && pin != reply.artifact_sha256)
                 && (reply.revision.is_some()
                     == (preview && reply.outcome == InstallOutcome::Ready))
                 && reply.revision.as_deref().is_none_or(valid_revision)

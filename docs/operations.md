@@ -193,6 +193,35 @@ After installation, verify the exact user service and check its state independen
 
 For an unconfirmed installation, use **Check installation receipt** with the exact ticket shown in Setup or Activity. Readback does not replay the request and never overwrites existing files. If the owning machine cannot resolve the ticket, inspect its private state before any further changes. Existing or partial conflicting files require owner review.
 
+### Upgrade a managed native Skillstore installation
+
+Upgrade is opt-in per machine. First follow Skillstore's release and backup
+guidance, verify the candidate executable on the owning host, and stop the exact
+registered user service. Manager requires systemd to report the expected unit
+file as loaded, inactive, with no live processes, pending job, or overrides.
+Do not race the upgrade against out-of-band changes to this installation.
+
+Keep the installed executable path, private registry path, and reviewer the
+same. In the existing `[skillstore_install]` policy, set `artifact` and
+`artifact_sha256` to the new approved candidate, add `replaces_sha256` with
+the exact current executable digest, and point `state` to a new, empty
+owner-only directory for this upgrade. Keep the previous receipt directory
+until any earlier ticket has been reconciled. This accepts a compatible
+standalone native executable, not a Python wheel or a multi-file distribution.
+
+In **Setup → Install Skillstore**, choose that machine and select **Preview
+upgrade**. Compare both digests, then confirm. The helper replaces only the
+executable and retains a private non-executable copy of the previous bytes
+(`skillstore-previous-executable`) in the receipt directory. It does not
+start the new binary, rewrite the registry, change the unit, or restart the
+service. After verifying the receipt, start the service separately through
+its existing authorized controls and confirm an authenticated registry read.
+Follow the release's migration and recovery instructions before starting or
+rolling back; Manager's executable replacement is not a registry rollback.
+
+If the request is uncertain, check its receipt instead of retrying. Do not
+delete an unresolved receipt directory or replace the policy to bypass it.
+
 ### Observe filesystem capacity
 
 Open **Storage** to compare the enrolled filesystems by machine or group. The first visit checks unobserved or old readings in scope. **Check storage** refreshes the selected scope. The bar shows used, available to ordinary users, and reserved capacity. Attention starts at 85% used and Critical at 95% of usable space, or when there is no usable capacity. The bar includes reserved capacity. Shared devices enrolled across machines are separate observations. A second enrollment of the same filesystem on one machine is shown as an alias.

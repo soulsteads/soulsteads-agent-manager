@@ -1188,7 +1188,7 @@
     const details = el("div");
     const controls = box("row");
     const title = el("h2", "Install Skillstore");
-    out.append(title, text("Choose a machine whose owner approved an exact native artifact. Review installation before confirming."),
+    out.append(title, text("Choose a machine whose owner approved exact native artifacts. Review the operation before confirming."),
       labelField(selectMachine, "Skillstore machine"), status, details, controls);
     let generation = 0;
     let choices = "";
@@ -1235,6 +1235,12 @@
         const artifact = el("p");
         artifact.append(el("strong", "Pinned artifact SHA-256 "), el("code", result.artifact_sha256));
         details.append(artifact);
+        if (result.replaces_sha256) {
+          const previous = el("p");
+          previous.append(el("strong", "Replace current SHA-256 "), el("code", result.replaces_sha256));
+          details.append(previous, text("Upgrade preserves the registry and unit. The previous executable bytes are kept privately. The user service must be stopped; Manager does not restart it."));
+          if (result.outcome === "verified") status.textContent = "Upgrade verified. Service remains stopped.";
+        }
         const facts = el("ul");
         for (const [label, verified] of [
           ["Pinned executable", result.executable_verified],
@@ -1256,11 +1262,14 @@
       if (result && latest.status === "fulfilled" &&
           !["unknown", "pending"].includes(receipt?.outcome) && result.outcome === "ready") {
         if (command === "preview" && /^[a-f0-9]{64}$/.test(result.revision || "")) {
-          details.append(text("Confirm creation of the pinned executable, private registry and inactive user service definition on " + node + "."));
-          controls.append(btn("Confirm installation", () => {
+          const upgrading = Boolean(result.replaces_sha256);
+          details.append(text(upgrading
+            ? "Confirm replacing only the pinned Skillstore executable on " + node + "."
+            : "Confirm creation of the pinned executable, private registry and inactive user service definition on " + node + "."));
+          controls.append(btn(upgrading ? "Confirm upgrade" : "Confirm installation", () => {
             if (current()) operation("confirm", "", { revision: result.revision, ticket: crypto.randomUUID() });
           }, "primary"));
-        } else controls.append(btn("Preview installation", () => operation("preview", "/preview")));
+        } else controls.append(btn(result.replaces_sha256 ? "Preview upgrade" : "Preview installation", () => operation("preview", "/preview")));
       }
       if (result?.unit_present)
         details.append(text("If the user service is newly installed, reload the owner’s user service configuration locally and refresh here. Manager does not reload or enable user services."));
