@@ -52,7 +52,7 @@ local = '${root}/node.toml'
   let browser;
   try {
     const url = (await once(manager.stdout, "data"))[0].toString().trim();
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: false });
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: true });
     for (const width of [390, 1280]) {
       write(join(home, "config.yaml"), config);
       const page = await browser.newPage({ viewport: { width, height: 844 } });
