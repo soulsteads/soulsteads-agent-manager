@@ -1,7 +1,8 @@
-"""Exercise both installer branches with an isolated HOME and a real Manager.
+"""Exercise installer entry points with an isolated HOME and a real Manager.
 
 Never load jobs into the caller's session; use shims for the service managers.
 """
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import platform as host_platform
@@ -12,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -345,6 +347,62 @@ def test_relative_checkout_ignores_cdpath():
         print('PASS: relative checkout reaches Cargo in the intended source with CDPATH set')
 
 
+def test_documented_download():
+    public_url = 'https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh'
+    commands = [
+        [line for line in (ROOT / doc).read_text().splitlines() if line.startswith('(') and public_url in line]
+        for doc in ('README.md', 'docs/service.md')
+    ]
+    assert len(commands[0]) == 1 and commands[0] == commands[1], commands
+    command, = commands[0]
+    incomplete = (ROOT / 'install.sh').read_bytes().rstrip(b'\n')
+
+    class InstallerDownload(BaseHTTPRequestHandler):
+        def do_GET(self):
+            late_failure = self.path == '/late-failure'
+            # A marker proves Bash did not execute even a complete leading command.
+            marker = b'printf executed > "$HOME/installer-executed"\n'
+            payload = marker + incomplete if late_failure else marker
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(payload) + int(late_failure)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1', 0), InstallerDownload) as server:
+        home = Path(tmp).resolve()
+        downloads = home / 'downloads'
+        downloads.mkdir()
+        env = install_environment(home, host_platform.system())
+        env.update(TMPDIR=str(downloads), NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+        before = set(home.rglob('*'))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def invoke(route):
+            url = f'http://127.0.0.1:{server.server_port}/{route}'
+            return subprocess.run(['/bin/bash', '-c', command.replace(public_url, url)], env=env,
+                                  cwd=home, capture_output=True, timeout=45)
+
+        try:
+            result = invoke('late-failure')
+            assert result.returncode == 18, result.stderr
+            assert set(home.rglob('*')) == before, 'Failed download executed Bash or left files'
+            result = invoke('complete')
+            assert result.returncode == 0, result.stderr
+            marker = home / 'installer-executed'
+            assert marker.read_text() == 'executed'
+            assert set(home.rglob('*')) == before | {marker}, 'Temporary download was not removed'
+        finally:
+            server.shutdown()
+            thread.join()
+            if (home / 'pid').exists():
+                os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
+    print('PASS: documented command does not execute on a late curl failure; successful download executes')
+
+
 def test_streamed_release():
     source = (ROOT / 'install.sh').read_bytes()
     version = '0.2.0'
@@ -395,6 +453,7 @@ def test_streamed_release():
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--streamed-release']:
+        test_documented_download()
         test_streamed_release()
         sys.exit()
     test_linux_unit_path()

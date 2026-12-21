@@ -16,7 +16,7 @@ Each machine decides what you can see and control. Your agents keep running with
 **Bash** sets up Manager and starts your private web console. Run this on Linux or macOS as your own user:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+(installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" && bash -s < "$installer")
 ```
 
 Open the printed address and use the key from the private file it points to. [First sign-in](docs/service.md#first-sign-in) · [System requirements](docs/service.md#first-install)
