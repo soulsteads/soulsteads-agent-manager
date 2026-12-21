@@ -367,6 +367,60 @@ async fn storage_history(
         .ok_or(Code::NOT_FOUND)
 }
 
+async fn list_hermes_plugins(
+    State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
+    axum::extract::Path((node, resource)): axum::extract::Path<(String, String)>,
+) -> Result<Json<crate::hermes_plugins::Reply>, Code> {
+    call_hermes_plugins(
+        &app,
+        session,
+        &node,
+        &resource,
+        crate::hermes_plugins::Operation::List,
+    )
+    .await
+}
+
+async fn disable_hermes_plugin(
+    State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
+    axum::extract::Path((node, resource)): axum::extract::Path<(String, String)>,
+    Json(operation): Json<crate::hermes_plugins::Operation>,
+) -> Result<Json<crate::hermes_plugins::Reply>, Code> {
+    if !operation.effect() {
+        return Err(Code::BAD_REQUEST);
+    }
+    call_hermes_plugins(&app, session, &node, &resource, operation).await
+}
+
+async fn call_hermes_plugins(
+    app: &App,
+    session: VaultSession,
+    node: &str,
+    resource: &str,
+    operation: crate::hermes_plugins::Operation,
+) -> Result<Json<crate::hermes_plugins::Reply>, Code> {
+    if !crate::node::valid(resource) || !operation.valid() {
+        return Err(Code::BAD_REQUEST);
+    }
+    let machine = app
+        .fleet
+        .machine
+        .iter()
+        .find(|m| m.id == node)
+        .ok_or(Code::NOT_FOUND)?;
+    let _permit = app
+        .discovery_readers
+        .try_acquire()
+        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
+    machine
+        .hermes_plugins(&app.root, app.access(session), resource, operation)
+        .await
+        .map(Json)
+        .map_err(node_error)
+}
+
 async fn discover_hermes(
     State(app): State<App>,
     Extension(session): Extension<VaultSession>,
@@ -638,6 +692,10 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .route("/api/storage/{node}", axum::routing::post(storage_check))
         .route("/api/storage/{node}/{volume}/history", get(storage_history))
         .route("/api/hermes/{node}", get(discover_hermes))
+        .route(
+            "/api/hermes-plugins/{node}/{resource}",
+            get(list_hermes_plugins).post(disable_hermes_plugin),
+        )
         .route("/api/hermes/{node}/{root}/{profile}", get(review_hermes))
         .route(
             "/api/skillstore-install/{node}",

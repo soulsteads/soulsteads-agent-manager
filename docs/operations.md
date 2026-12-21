@@ -336,3 +336,42 @@ For the read-only Chromium service test, set `HERMES_UNIT` and `SOULSTEADS_UNIT`
 `tests/install.py` uses an isolated home and substitutes for the OS service managers. It runs the real Manager binary on loopback from both generated service definitions, checks authenticated inventory access and repeat-install refusal, and does not load jobs into your session. By default it uses the debug build above; `MANAGER_BIN` can point to an absolute path for another compatible build. The [CI workflow](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml) runs the native checks on Linux and macOS.
 
 With Playwright available to Node and Chromium installed, set `CHROMIUM`, `MANAGER_BIN`, `MESSAGING_BIN` and `ACP_BIN` to absolute executable paths, then `node tests/browser.cjs`. Use Messaging's `soulsteads-messaging` and `acp-fixture` binaries from the same checkout (`cargo build --locked --no-default-features --bin soulsteads-messaging --bin acp-fixture`). This exercises the real browser chat and WebSocket against a disposable test backend, not a live agent. Run from a private scratch working directory on Linux for browser temporary files.
+
+## View or disable a Hermes plugin
+
+Open **Hermes → Inspect resource → Hermes plugins** for an already enrolled
+profile. This panel observes direct, owner-controlled plugin folders with a
+regular `plugin.yaml` on the owning machine. It reports saved settings, not
+runtime health. Bundled plugins, nested plugin categories, Python entry points,
+aliases, and separately selected providers aren't managed here. Only direct
+plugins that explicitly declare `kind: standalone` and have a matching
+manifest name can be disabled. Keep the profile directory owner-only
+(`0700`) and its `config.yaml` private (`0600`).
+
+The owning machine must explicitly grant this feature on the existing Hermes
+resource. Match the approved discovery root and canonical profile ID:
+
+```toml
+[[hermes_root]]
+id = "user"
+path = "/home/alice/.hermes"
+
+[[resource]]
+id = "release-notes"
+kind = "hermes"
+path = "/home/alice/.hermes/profiles/release-notes"
+cli = "/home/alice/.local/bin/hermes"
+hermes_plugins = { root = "user", profile = "release-notes", disable = true }
+```
+
+Leave out `disable` for inventory only. The existing service-control grant does
+not grant plugin access. For disabling, configure a trusted Hermes executable
+that supports `hermes plugins disable` for that installation. This action saves
+the setting through Hermes with plugin loading suppressed for the maintenance
+command. Hermes may notify a running gateway; Manager does not restart it.
+Output, environment values, and plugin configuration aren't sent to the browser.
+Refresh and check the saved status before retrying an unconfirmed action.
+
+Removal isn't offered yet. Native removal may also clean up plugin configuration,
+grants and associated registrations. For now, verify the exact profile and
+plugin with Hermes' own management tools before uninstalling it there.

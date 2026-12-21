@@ -1,6 +1,7 @@
 mod disk;
 mod docker;
 mod hermes;
+mod hermes_plugins;
 mod journal;
 mod node;
 mod policy_edit;
@@ -144,6 +145,13 @@ async fn main() -> Result<()> {
                 node::Request::DiscoverHermes { node, review } => {
                     serde_json::to_string(&node::discover_hermes(&config, &node, review.as_ref())?)?
                 }
+                node::Request::HermesPlugins {
+                    node,
+                    resource,
+                    request,
+                } => serde_json::to_string(
+                    &node::hermes_plugins(&config, &node, &resource, request).await,
+                )?,
                 node::Request::Storage { node } => {
                     serde_json::to_string(&node::storage(&config, &node)?)?
                 }

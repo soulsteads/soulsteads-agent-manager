@@ -321,6 +321,32 @@ impl Machine {
         Ok(reply)
     }
 
+    pub async fn hermes_plugins(
+        &self,
+        root: &Path,
+        access: Access<'_>,
+        resource: &str,
+        operation: crate::hermes_plugins::Operation,
+    ) -> Result<crate::hermes_plugins::Reply> {
+        if operation.effect() {
+            self.admit_effect(access)?;
+        }
+        let request = Request::HermesPlugins {
+            node: self.id.clone(),
+            resource: resource.to_owned(),
+            request: operation.clone(),
+        };
+        let bytes = self
+            .exchange(root, access, request, Duration::from_secs(24))
+            .await?;
+        let reply: crate::hermes_plugins::Reply = serde_json::from_slice(&bytes)?;
+        ensure!(
+            reply.valid_for(&self.id, resource, &operation),
+            "invalid plugin response"
+        );
+        Ok(reply)
+    }
+
     pub async fn discover_hermes(
         &self,
         root: &Path,

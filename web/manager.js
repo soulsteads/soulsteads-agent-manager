@@ -1627,6 +1627,111 @@
     b.setAttribute("aria-label", target ? `Inspect resource ${id} / ${target}` : `Inspect machine ${id}`);
     return b;
   }
+  function renderProfilePlugins(out, machine, resource) {
+    const panel = el("details", undefined, "card hermes-plugins");
+    panel.append(el("summary", "Hermes plugins"));
+    const content = el("div");
+    const status = el("p");
+    status.setAttribute("role", "status");
+    const intro = text("This view shows direct plugin installations reported for this profile, not bundled plugins or live runtime state. Removing plugins is not available in Manager yet.");
+    const scope = text(`${machine.id} / ${resource.id}`);
+    const route = `hermes-plugins/${encodeURIComponent(machine.id)}/${encodeURIComponent(resource.id)}`;
+    let generation = 0;
+    let pending = false;
+    const refresh = btn("Refresh plugins", () => load());
+    panel.append(scope, intro, status, content, refresh);
+    out.append(panel);
+    function current(request, originalSession) {
+      return request === generation && originalSession === session && panel.isConnected && panel.open;
+    }
+    function show(reply, message = "") {
+      content.replaceChildren();
+      status.textContent = message;
+      if (reply.outcome === "not_enrolled") {
+        status.textContent = "Plugin inventory isn’t granted for this profile. The machine owner can enable it in the helper policy.";
+        return;
+      }
+      if (!["listed", "verified"].includes(reply.outcome)) {
+        status.textContent = message || "Plugin inventory is unavailable. Check the enrolled helper and profile.";
+        return;
+      }
+      if (!reply.plugins.length) {
+        content.append(text("No supported direct plugin installations were found."));
+        return;
+      }
+      const labels = { enabled: "Enabled in config", disabled: "Disabled in config", not_enabled: "Not enabled in config", unsupported: "Managed outside this view" };
+      const list = el("ul");
+      for (const plugin of reply.plugins) {
+        const item = el("li");
+        item.append(box("row", el("strong", plugin.id), badge(labels[plugin.status] || "Unknown")));
+        if (plugin.can_disable) {
+          const start = btn(`Disable ${plugin.id}`, () => {
+            if (pending || item.querySelector(".plugin-confirmation")) return;
+            const confirm = box("plugin-confirmation", text(`Disable ${plugin.id} on ${machine.id} / ${resource.id}? Hermes may reload the running gateway. Plugin files will stay installed.`));
+            const cancel = btn("Cancel", () => {
+              confirm.remove();
+              start.hidden = false;
+              start.focus();
+            });
+            const submit = btn("Confirm disable", () => act(plugin.id, reply.revision));
+            confirm.append(box("row", cancel, submit));
+            item.append(confirm);
+            start.hidden = true;
+            cancel.focus();
+          });
+          item.append(start);
+        }
+        list.append(item);
+      }
+      content.append(list);
+    }
+    async function load() {
+      if (pending || !panel.open) return;
+      const request = ++generation, originalSession = session;
+      status.textContent = "Checking profile plugins…";
+      content.replaceChildren();
+      try {
+        const reply = await api(route);
+        if (current(request, originalSession)) show(reply);
+      } catch (error) {
+        if (!current(request, originalSession)) return;
+        if (error.message === "401") logout("Access key not accepted.");
+        else status.textContent = "Plugin inventory is unavailable. Check the enrolled helper and connection.";
+      }
+    }
+    async function act(plugin, revision) {
+      if (pending || !panel.open) return;
+      const request = ++generation, originalSession = session;
+      pending = true;
+      refresh.disabled = true;
+      content.replaceChildren();
+      status.textContent = "Waiting for Hermes to confirm the change…";
+      try {
+        const reply = await api(route, { action: "disable", plugin, revision });
+        if (!current(request, originalSession)) return;
+        const notes = {
+          verified: `${plugin} is disabled in this profile’s saved config.`,
+          stale: "The profile changed after this list was opened. Refresh and review before trying again.",
+          refused: "The helper didn’t authorize this change. Refresh the profile’s permissions.",
+          unknown: "The change could not be confirmed. Refresh to check the saved state before trying again.",
+        };
+        show(reply, notes[reply.outcome]);
+      } catch (error) {
+        if (!current(request, originalSession)) return;
+        if (error.message === "401") logout("Access key not accepted.");
+        else status.textContent = "The change could not be confirmed. Refresh to check the saved state before trying again.";
+      } finally {
+        pending = false;
+        refresh.disabled = false;
+        if (current(request, originalSession)) refresh.focus();
+        else if (panel.open && panel.isConnected && originalSession === session) void load();
+      }
+    }
+    panel.addEventListener("toggle", () => {
+      if (panel.open) void load();
+      else generation++;
+    });
+  }
   function renderMachine(out, grid, { id, target }) {
     const m = fleet.find((entry) => entry.id === id);
     const title = el("h2", `Machine: ${id}`);
@@ -1649,6 +1754,7 @@
         fetchInspectedHermes(m);
         renderProfileServices(out, m, matches[0]);
         renderProfilePolicy(out, m, matches[0]);
+        renderProfilePlugins(out, m, matches[0]);
       } else if (!loading.has("fleet")) policyDraft = null;
       if (target && matches[0] &&
           (isHermesProfile(matches[0]) || ["home", "messaging"].includes(matches[0].kind))) {
