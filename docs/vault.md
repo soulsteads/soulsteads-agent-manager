@@ -8,7 +8,7 @@ Access Vault through Manager's loopback console or the documented private SSH tu
 
 ## Open Model Router already signed in
 
-This first adapter is for Manager and Router dashboards on the same trusted
+This adapter is for Manager and Router dashboards on the same trusted
 machine, opened in a local browser. In Vault, save the Router **dashboard
 operator key** as an API secret, then copy the credential ID from its card.
 An inference or legacy status key cannot sign in.
@@ -42,8 +42,8 @@ the link's context menu for normal manual sign-in. Locking Vault prevents
 new launches; existing Router sessions end when you sign out there.
 
 Do not expose either launch endpoint through a proxy. Remote Vault-backed
-launches need separate product-specific support. Other apps and Router
-links without this binding still open normally.
+launches are not supported. Router links without this binding still open
+normally.
 
 For development, build both repositories and run `python3 -B tests/router_login.py`
 with `MANAGER_BIN`, `ROUTER_BIN`, and `ROUTER_SOURCE` set to absolute paths.
@@ -51,6 +51,46 @@ Use Playwright Chromium (or set `NODE_PATH` and `CHROMIUM_BIN` for a local
 installation). The fixture uses synthetic credentials and disposable local
 state; it checks the locked-Vault case and actual desktop and mobile-width
 browser navigation.
+
+## Open a companion app already signed in
+
+Skillstore, Workboard, and Messaging Private Workspace use the same private
+handoff when the companion build supports it. Use the companion's operator
+instructions to enable its launch socket and authorize the exact Manager
+origin. Use distinct ports on `127.0.0.1`, the same trusted OS user, and a
+private `launch.sock` as above. Don't point a binding at a chat widget, an
+embedded application, or a remote machine.
+Use Manager's direct `http://127.0.0.1:PORT` console on that same machine.
+When Manager is configured behind an HTTPS reverse proxy, these companion
+links are available for manual sign-in only.
+
+Save that app's own dashboard access key as an API secret in Vault, then add
+`vault_launch` to its local application entry. For example:
+
+```toml
+[[app]]
+node = "my-machine"
+resource = "skillstore"
+name = "Skillstore"
+url = "http://127.0.0.1:4020/"
+vault_launch = { product = "skillstore", credential = "00000000-0000-0000-0000-000000000000", socket = "/run/user/1000/skillstore-console/launch.sock" }
+```
+
+Set `product` to `skillstore`, `workboard`, or `messaging` and use the exact
+Vault credential ID and socket path for that application. The destination must
+be that product's dashboard root (`/`). Do not combine `vault_launch` with the
+older Router-specific fields. Leaving the binding out keeps manual sign-in.
+
+With Vault unlocked, select **Open**. The browser receives a one-time ticket,
+not the access key. The companion decides whether to accept the key and what
+the resulting session can access; Vault does not change the app's permissions.
+If support is missing, the credential is rejected, or the socket cannot be
+trusted, Manager cannot sign in for you. Use **Open in new tab** from the
+link's context menu to sign in manually.
+
+For development, `python3 -B tests/vault_app_launch.py` exercises Manager's
+private issuer transport against synthetic peers. Run it with `MANAGER_BIN`
+set to the absolute path of a Vault-enabled build.
 
 ## Approve an SSH credential for a machine
 

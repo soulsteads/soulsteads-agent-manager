@@ -23,7 +23,7 @@ def ports():
             s.close()
 
 
-def call(port, path, expected, *, body=None, key=None, origin=None, vault=None, post=False):
+def call(port, path, expected, *, body=None, key=None, origin=None, vault=None, post=False, timeout=10):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
@@ -31,7 +31,7 @@ def call(port, path, expected, *, body=None, key=None, origin=None, vault=None, 
         headers["Origin"] = origin
     if vault:
         headers["X-Manager-Vault-Session"] = vault
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("POST" if body is not None or post else "GET", path,
                      None if body is None else json.dumps(body), headers)

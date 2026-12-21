@@ -5,19 +5,26 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-pub(super) fn csp(fleet: &Fleet) -> anyhow::Result<axum::http::HeaderValue> {
-    let mut policy = "default-src 'self'; frame-src https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'".to_owned();
-    if cfg!(feature = "vault") {
+pub(super) fn csp(
+    fleet: &Fleet,
+    loopback_console: bool,
+) -> anyhow::Result<axum::http::HeaderValue> {
+    let policy = "default-src 'self'; frame-src https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'".to_owned();
+    #[cfg(not(feature = "vault"))]
+    let _ = (fleet, loopback_console);
+    #[cfg(feature = "vault")]
+    let policy = {
+        let mut policy = policy;
         let ports: std::collections::BTreeSet<_> = fleet
             .app
             .iter()
-            .filter(|app| app.router_dashboard_key.is_some())
-            .filter_map(crate::transport::Integration::router_launch_port)
+            .filter_map(|app| app.launch(loopback_console).map(|(_, _, _, port)| port))
             .collect();
         for port in ports {
             policy.push_str(&format!(" http://127.0.0.1:{port}"));
         }
-    }
+        policy
+    };
     Ok(policy.parse()?)
 }
 
@@ -27,12 +34,13 @@ pub(super) async fn list(State(app): State<App>) -> Json<Value> {
             .app
             .iter()
             .map(|binding| {
-                let mut item = json!(binding);
-                if cfg!(feature = "vault")
-                    && binding.router_dashboard_key.is_some()
-                    && binding.launch_socket().is_some()
-                {
+                let item = json!(binding);
+                #[cfg(feature = "vault")]
+                if let Some((product, _, _, _)) = binding.launch(app.loopback_console) {
+                    let mut item = item;
                     item["vault_login"] = json!(true);
+                    item["vault_login_path"] = json!(product.redeem_path());
+                    return item;
                 }
                 item
             })
@@ -52,36 +60,31 @@ pub(super) async fn issue(
     }
     #[cfg(feature = "vault")]
     {
-        let integration = app
+        let (product, id, socket, port) = app
             .fleet
             .app
             .iter()
-            .find(|item| {
-                item.node == node
-                    && item.resource == resource
-                    && item.router_dashboard_key.is_some()
-            })
+            .find(|item| item.node == node && item.resource == resource)
+            .and_then(|item| item.launch(app.loopback_console))
             .ok_or(Code::NOT_FOUND)?;
-        let id = integration.router_dashboard_key.ok_or(Code::NOT_FOUND)?;
-        let port = integration.router_launch_port().ok_or(Code::NOT_FOUND)?;
-        let socket = integration.launch_socket().ok_or(Code::NOT_FOUND)?;
         let token = session.0.ok_or(Code::LOCKED)?;
         let _permit = app
             .app_launches
             .try_acquire()
             .map_err(|_| Code::TOO_MANY_REQUESTS)?;
         let vault = app.clone();
-        let auth =
-            tokio::task::spawn_blocking(move || vault.vault.router_operator_key(Some(token), id))
-                .await
-                .map_err(|_| Code::SERVICE_UNAVAILABLE)?
-                .map_err(super::vault_error)?;
+        let auth = tokio::task::spawn_blocking(move || {
+            vault.vault.dashboard_access_key(Some(token), id, product)
+        })
+        .await
+        .map_err(|_| Code::SERVICE_UNAVAILABLE)?
+        .map_err(super::vault_error)?;
         if !app.vault.session_active(token) {
             return Err(Code::LOCKED);
         }
         let ticket = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            exchange(socket, port, auth),
+            exchange(socket, port, product.issue_path(), auth),
         )
         .await
         .map_err(|_| Code::BAD_GATEWAY)??;
@@ -130,6 +133,7 @@ async fn connect_issuer(path: &std::path::Path) -> Result<tokio::net::UnixStream
 async fn exchange(
     socket: &std::path::Path,
     port: u16,
+    path: &'static str,
     auth: axum::http::HeaderValue,
 ) -> Result<String, Code> {
     use axum::http::{Request, header};
@@ -152,7 +156,7 @@ async fn exchange(
     // The browser port is a Host binding, never a fallback transport.
     let response = request
         .send_request(
-            Request::post("/dashboard/login/manager/issue")
+            Request::post(path)
                 .header(header::HOST, format!("127.0.0.1:{port}"))
                 .header(header::AUTHORIZATION, auth)
                 .header(header::CONNECTION, "close")

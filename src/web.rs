@@ -35,6 +35,8 @@ struct Manager {
     auth: String,
     csp: axum::http::HeaderValue,
     #[cfg(feature = "vault")]
+    loopback_console: bool,
+    #[cfg(feature = "vault")]
     app_launches: Semaphore,
     owner_sessions: std::sync::Mutex<owner::Sessions>,
     owner_auth_pending: Arc<Semaphore>,
@@ -754,6 +756,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     let (root, key, fleet) = configuration(root)?;
     owner::setup(&root)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let loopback_console = public.is_none();
     let console = match public {
         Some(public) => public,
         None => console_url(listener.local_addr()?.port()),
@@ -761,7 +764,9 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     check_origins(&fleet, &console)?;
     let host = console_host(&console);
     let app = Arc::new(Manager {
-        csp: app_login::csp(&fleet)?,
+        csp: app_login::csp(&fleet, loopback_console)?,
+        #[cfg(feature = "vault")]
+        loopback_console,
         #[cfg(feature = "vault")]
         app_launches: Semaphore::new(2),
         journal: std::sync::Mutex::new(crate::journal::Journal::open(&root)?),

@@ -720,7 +720,7 @@
         if (launching) return;
         const unlock = activeVaultSession();
         if (!unlock) {
-          $("notice").textContent = "Unlock Vault before opening Model Router, or open the link in a new tab to sign in manually.";
+          $("notice").textContent = `Unlock Vault before opening ${app.name}, or open the link in a new tab to sign in manually.`;
           return;
         }
         launching = true;
@@ -731,7 +731,7 @@
           const { ticket } = await api(path, {});
           if (current !== session || unlock !== activeVaultSession()) return;
           const url = new URL(app.url);
-          const response = await fetch(url.origin + "/dashboard/login/manager/redeem", {
+          const response = await fetch(url.origin + app.vault_login_path, {
             method: "POST",
             credentials: "include",
             cache: "no-store",
@@ -743,7 +743,7 @@
           if (current === session && unlock === activeVaultSession()) location.assign(url.href);
         } catch {
           if (current === session) $("notice").textContent =
-            "Model Router sign-in did not complete. Check the Vault binding and Router setup, or open in a new tab to sign in manually.";
+            `${app.name} sign-in did not complete. Check the Vault binding and application setup, or open in a new tab to sign in manually.`;
         } finally {
           launching = false;
           a.removeAttribute("aria-busy");

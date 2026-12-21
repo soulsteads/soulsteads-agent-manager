@@ -649,10 +649,11 @@ impl Vault {
 
     // Called only for an operator-pinned dashboard binding. Never serialize this
     // value to the Manager browser or let a request choose a credential ID.
-    pub(crate) fn router_operator_key(
+    pub(crate) fn dashboard_access_key(
         &self,
         token: Option<Uuid>,
         id: Uuid,
+        product: crate::transport::LaunchProduct,
     ) -> Result<axum::http::HeaderValue> {
         let mut state = self.session()?;
         let session = Self::allowed(&mut state, token)?;
@@ -666,19 +667,14 @@ impl Vault {
         let payload: RecordPayload = serde_json::from_reader(decrypt(&bytes, &session.identity)?)
             .map_err(|_| Error::Fault)?;
         let key = payload.secret.0.expose_secret();
-        if payload.id != id
-            || payload.kind != Kind::ApiSecret
-            || key.len() != 43
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        {
+        if payload.id != id || payload.kind != Kind::ApiSecret || !product.accepts_key(key) {
             return Err(Error::Rejected);
         }
-        let mut value = [0_u8; 50];
+        let mut value = [0_u8; 75];
+        let value = value.get_mut(..7 + key.len()).ok_or(Error::Rejected)?;
         value[..7].copy_from_slice(b"Bearer ");
         value[7..].copy_from_slice(key.as_bytes());
-        let header = axum::http::HeaderValue::from_bytes(&value);
+        let header = axum::http::HeaderValue::from_bytes(value);
         value.fill(0);
         let mut header = header.map_err(|_| Error::Rejected)?;
         header.set_sensitive(true);

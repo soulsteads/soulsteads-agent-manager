@@ -183,17 +183,19 @@ impl Fleet {
                 "invalid app binding"
             );
             app.endpoint()?;
-            if app.router_dashboard_key.is_some() || app.router_dashboard_socket.is_some() {
+            if app.vault_launch.is_some() || app.has_legacy_launch() {
+                let fields = app.launch_fields();
                 ensure!(
-                    app.router_dashboard_key.is_some()
-                        && (app.router_dashboard_socket.is_none() || app.launch_socket().is_some())
-                        && app.router_launch_port().is_some()
+                    fields.is_some_and(|(product, _, socket)| {
+                        app.launch_port(product).is_some()
+                            && socket.is_none_or(valid_launch_socket)
+                    })
                         && !app.embed
                         && fleet.machine.iter().any(|m| m.id == app.node && m.local.is_some())
                         && launch_targets.insert((&app.node, &app.resource))
                         && fleet.app.iter().filter(|other| other.node == app.node
                             && other.resource == app.resource).count() == 1,
-                    "Router key launch needs a Vault key and one non-embedded local dashboard binding; when set, the socket must be an absolute launch.sock path"
+                    "Vault launch needs one explicit key and one non-embedded local product binding; when set, the socket must be an absolute launch.sock path"
                 );
             }
         }
@@ -495,25 +497,128 @@ pub struct Integration {
     pub router_dashboard_key: Option<uuid::Uuid>,
     #[serde(default, skip_serializing)]
     pub router_dashboard_socket: Option<PathBuf>,
+    #[serde(default, skip_serializing)]
+    vault_launch: Option<VaultLaunch>,
 }
-impl Integration {
-    pub(crate) fn launch_socket(&self) -> Option<&Path> {
-        let path = self.router_dashboard_socket.as_deref()?;
-        (path.is_absolute()
-            && path.file_name().is_some_and(|name| name == "launch.sock")
-            && !path
-                .components()
-                .any(|part| matches!(part, std::path::Component::ParentDir)))
-        .then_some(path)
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultLaunch {
+    product: LaunchProduct,
+    credential: uuid::Uuid,
+    socket: PathBuf,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LaunchProduct {
+    Router,
+    Skillstore,
+    Workboard,
+    Messaging,
+}
+
+impl LaunchProduct {
+    fn landing(self) -> &'static str {
+        match self {
+            Self::Router => "/dashboard",
+            Self::Skillstore | Self::Workboard | Self::Messaging => "/",
+        }
     }
 
-    pub(crate) fn router_launch_port(&self) -> Option<u16> {
+    #[cfg(feature = "vault")]
+    pub(crate) fn issue_path(self) -> &'static str {
+        match self {
+            Self::Router => "/dashboard/login/manager/issue",
+            Self::Skillstore | Self::Workboard => "/login/manager/issue",
+            Self::Messaging => "/workspace/login/manager/issue",
+        }
+    }
+
+    #[cfg(feature = "vault")]
+    pub(crate) fn redeem_path(self) -> &'static str {
+        match self {
+            Self::Router => "/dashboard/login/manager/redeem",
+            Self::Skillstore | Self::Workboard => "/login/manager/redeem",
+            Self::Messaging => "/workspace/login/manager/redeem",
+        }
+    }
+
+    #[cfg(feature = "vault")]
+    pub(crate) fn accepts_key(self, key: &str) -> bool {
+        let urlsafe = |value: &str, len: usize| {
+            value.len() == len
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        };
+        match self {
+            Self::Router => urlsafe(key, 43),
+            Self::Messaging => key.strip_prefix("swk_").is_some_and(|key| urlsafe(key, 43)),
+            Self::Skillstore => key.strip_prefix("sks_").is_some_and(|key| urlsafe(key, 32)),
+            Self::Workboard => key
+                .strip_prefix("wb_")
+                .or_else(|| key.strip_prefix("wbv_"))
+                .is_some_and(|key| {
+                    key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                }),
+        }
+    }
+}
+
+fn valid_launch_socket(path: &Path) -> bool {
+    path.is_absolute()
+        && path.file_name().is_some_and(|name| name == "launch.sock")
+        && !path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+}
+impl Integration {
+    fn has_legacy_launch(&self) -> bool {
+        self.router_dashboard_key.is_some() || self.router_dashboard_socket.is_some()
+    }
+
+    fn launch_fields(&self) -> Option<(LaunchProduct, uuid::Uuid, Option<&Path>)> {
+        if let Some(binding) = &self.vault_launch {
+            return (!self.has_legacy_launch()).then_some((
+                binding.product,
+                binding.credential,
+                Some(&binding.socket),
+            ));
+        }
+        Some((
+            LaunchProduct::Router,
+            self.router_dashboard_key?,
+            self.router_dashboard_socket.as_deref(),
+        ))
+    }
+
+    #[cfg(feature = "vault")]
+    pub(crate) fn launch(
+        &self,
+        loopback_console: bool,
+    ) -> Option<(LaunchProduct, uuid::Uuid, &Path, u16)> {
+        // New application bindings only trust a browser on the local console.
+        // A reverse proxy does not change which machine owns browser loopback.
+        if !loopback_console && self.vault_launch.is_some() {
+            return None;
+        }
+        let (product, id, socket) = self.launch_fields()?;
+        Some((
+            product,
+            id,
+            socket.filter(|path| valid_launch_socket(path))?,
+            self.launch_port(product)?,
+        ))
+    }
+
+    fn launch_port(&self, product: LaunchProduct) -> Option<u16> {
         let url = self.endpoint().ok()?;
         (url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")
-            && url.path() == "/dashboard")
-            .then(|| url.port().filter(|port| *port != 0))
-            .flatten()
+            && url.path() == product.landing())
+        .then(|| url.port().filter(|port| *port != 0))
+        .flatten()
     }
     pub fn endpoint(&self) -> Result<url::Url> {
         let u = url::Url::parse(&self.url).map_err(|_| anyhow::anyhow!("invalid app URL"))?;
@@ -561,6 +666,7 @@ fn only_direct_trusted_destinations() {
             embed: true,
             router_dashboard_key: None,
             router_dashboard_socket: None,
+            vault_launch: None,
         };
         assert_eq!(app.endpoint().is_ok(), ok);
     }
@@ -586,7 +692,103 @@ fn router_launch_targets_only_the_canonical_local_dashboard() {
             embed: false,
             router_dashboard_key: Some(uuid::Uuid::nil()),
             router_dashboard_socket: None,
+            vault_launch: None,
         };
-        assert_eq!(binding.router_launch_port(), port, "{url}");
+        assert_eq!(binding.launch_port(LaunchProduct::Router), port, "{url}");
+    }
+}
+
+#[test]
+fn vault_launch_accepts_only_one_explicit_local_product_binding() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = root.path().join("fleet.toml");
+    for (product, url, machine, extras, ok) in [
+        (
+            "skillstore",
+            "http://127.0.0.1:4001/",
+            "local = '/fixture/node.toml'",
+            "",
+            true,
+        ),
+        (
+            "workboard",
+            "http://127.0.0.1:4002/",
+            "local = '/fixture/node.toml'",
+            "",
+            true,
+        ),
+        (
+            "messaging",
+            "http://127.0.0.1:4003/",
+            "local = '/fixture/node.toml'",
+            "",
+            true,
+        ),
+        (
+            "unknown",
+            "http://127.0.0.1:4004/",
+            "local = '/fixture/node.toml'",
+            "",
+            false,
+        ),
+        (
+            "workboard",
+            "http://localhost:4002/",
+            "local = '/fixture/node.toml'",
+            "",
+            false,
+        ),
+        (
+            "messaging",
+            "http://127.0.0.1:4003/chat",
+            "local = '/fixture/node.toml'",
+            "",
+            false,
+        ),
+        (
+            "skillstore",
+            "http://127.0.0.1:4001/",
+            "ssh = 'fixture-host'",
+            "",
+            false,
+        ),
+        (
+            "workboard",
+            "http://127.0.0.1:4002/",
+            "local = '/fixture/node.toml'",
+            "embed = true",
+            false,
+        ),
+        (
+            "workboard",
+            "http://127.0.0.1:4002/",
+            "local = '/fixture/node.toml'",
+            "router_dashboard_key = '00000000-0000-0000-0000-000000000000'",
+            false,
+        ),
+        (
+            "workboard",
+            "http://127.0.0.1:4002/",
+            "local = '/fixture/node.toml'",
+            "[[app]]\nnode = 'fixture'\nresource = 'console'\nname = 'Duplicate'\nurl = 'http://127.0.0.1:4002/'",
+            false,
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!("[[machine]]\nid = 'fixture'\n{machine}\n[[app]]\nnode = 'fixture'\nresource = 'console'\nname = 'Console'\nurl = '{url}'\nvault_launch = {{ product = '{product}', credential = '00000000-0000-0000-0000-000000000000', socket = '/fixture/private/launch.sock' }}\n{extras}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let result = Fleet::load(root.path());
+        assert_eq!(result.is_ok(), ok, "{product} {url} {machine} {extras}");
+        if let Ok(fleet) = result {
+            let json = serde_json::to_value(&fleet.app[0]).unwrap();
+            assert!(json.get("vault_launch").is_none());
+            assert!(!json.to_string().contains("launch.sock"));
+        }
     }
 }
