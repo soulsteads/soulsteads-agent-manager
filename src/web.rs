@@ -1,4 +1,5 @@
 mod containers;
+mod hermes_skillstore_plugin;
 mod skillstore_backup;
 use crate::{
     disk::{MachineReport, Sample, Store as StorageStore},
@@ -34,6 +35,7 @@ struct Manager {
     discovery_readers: Semaphore,
     install_readers: Arc<Semaphore>,
     backup: skillstore_backup::BackupState,
+    plugin_reviews: hermes_skillstore_plugin::Reviews,
     journal: std::sync::Mutex<crate::journal::Journal>,
     storage: std::sync::Mutex<StorageStore>,
     storage_checks: Semaphore,
@@ -500,6 +502,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         discovery_readers: Semaphore::new(2),
         install_readers: Arc::new(Semaphore::new(2)),
         backup: skillstore_backup::BackupState::new(),
+        plugin_reviews: hermes_skillstore_plugin::Reviews::default(),
     });
     #[cfg(feature = "vault")]
     {
@@ -657,6 +660,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .merge(vault_api)
         .merge(containers::routes())
         .merge(skillstore_backup::routes())
+        .merge(hermes_skillstore_plugin::routes())
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(app.clone(), gate))
         .with_state(app);

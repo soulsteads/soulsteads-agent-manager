@@ -254,6 +254,10 @@ To load the updated machine registrations, wait for pending work to finish befor
 
 For [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging/blob/main/docs/WEB.md), enable the web connector separately. Use its real `/chat` page, not the health endpoint. For a remote loopback listener, forward a dedicated port over a separately authorized connection and configure Messaging’s allowed origins to include the exact **chat page origin**. Never expose unauthenticated chat to the network. The signed-in private workspace is a different application; register it separately in new-tab mode. Keep independent chat installations on different origins to isolate browser storage. Native sign-in, app permissions, browser cookie policy and framing restrictions remain in force.
 
+### Install the native Skillstore plugin in Hermes
+
+Use the [per-profile plugin installation guide](hermes-skillstore-plugin.md) to review and place the verified release files without activating the plugin or modifying Hermes settings.
+
 ## Node helper
 
 Build with `cargo build --release --locked` on Linux or macOS. The helper reads one JSON request from stdin and returns one JSON response. It has no listener. Use a trusted operator account and a private, operator-owned policy, outside agent-writable workspaces. Never give agents write access to the policy, executable, CLI installations or service definitions.

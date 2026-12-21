@@ -1,6 +1,7 @@
 mod disk;
 mod docker;
 mod hermes;
+mod hermes_skillstore_plugin;
 mod journal;
 mod node;
 mod policy_edit;
@@ -153,6 +154,13 @@ async fn main() -> Result<()> {
                 node::Request::SkillstoreInstall { node, request } => {
                     serde_json::to_string(&node::skillstore_install(&config, &node, request)?)?
                 }
+                node::Request::HermesSkillstorePlugin {
+                    node,
+                    profile,
+                    request,
+                } => serde_json::to_string(&node::hermes_skillstore_plugin(
+                    &config, &node, &profile, &request,
+                ))?,
                 node::Request::SkillstoreBackup { node, request } => {
                     serde_json::to_string(&node::skillstore_backup(&config, &node, request).await)?
                 }

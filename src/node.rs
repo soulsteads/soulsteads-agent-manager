@@ -29,6 +29,8 @@ struct Policy {
     hermes_root: Vec<Root>,
     skillstore_install: Option<InstallPolicy>,
     #[serde(default)]
+    hermes_skillstore_plugin: Vec<crate::hermes_skillstore_plugin::Enrollment>,
+    #[serde(default)]
     skillstore_backup: Vec<skillstore_backup::Enrollment>,
     #[serde(default)]
     storage: Vec<Enrollment>,
@@ -83,6 +85,11 @@ pub enum Request {
     SkillstoreInstall {
         node: String,
         request: InstallOperation,
+    },
+    HermesSkillstorePlugin {
+        node: String,
+        profile: hermes::Review,
+        request: crate::hermes_skillstore_plugin::Operation,
     },
     SkillstoreBackup {
         node: String,
@@ -431,6 +438,54 @@ pub(crate) fn policy_ids(file: &Path, node: &str) -> Result<HashSet<String>> {
     Ok(policy.resource.into_iter().map(|r| r.id).collect())
 }
 
+pub(crate) fn hermes_skillstore_plugin(
+    file: &Path,
+    node: &str,
+    profile: &hermes::Review,
+    request: &crate::hermes_skillstore_plugin::Operation,
+) -> crate::hermes_skillstore_plugin::Reply {
+    use crate::hermes_skillstore_plugin::{self as plugin, Outcome, Reply};
+    let run = || -> Result<_> {
+        let mut handle = open_regular_file(file, "node policy")?;
+        let stat = rustix::fs::fstat(&handle)?;
+        ensure!(stat.st_uid == crate::policy_edit::owner_uid() && stat.st_mode & 0o077 == 0);
+        if matches!(request, plugin::Operation::Confirm { .. }) {
+            handle.try_lock()?;
+        }
+        let mut text = String::new();
+        (&mut handle).take(1024 * 1024).read_to_string(&mut text)?;
+        let policy = parse_policy(&text, node)?;
+        let grant = policy
+            .hermes_skillstore_plugin
+            .iter()
+            .find(|g| g.root == profile.root && g.profile == profile.profile)
+            .ok_or_else(|| anyhow::anyhow!("not enrolled"))?;
+        let root = policy
+            .hermes_root
+            .iter()
+            .find(|r| r.id == grant.root)
+            .ok_or_else(|| anyhow::anyhow!("unknown root"))?;
+        let expected = hermes::profile_path(&root.path, &profile.profile);
+        ensure!(
+            policy
+                .resource
+                .iter()
+                .filter(|r| r.kind == Kind::Hermes && r.path.as_ref() == Some(&expected))
+                .count()
+                == 1
+        );
+        let retained = hermes::retained_profile(&policy.hermes_root, profile)?;
+        plugin::run(grant, &retained, &text, request, || {
+            ensure!(read_regular_file(file, "node policy")? == text);
+            Ok(())
+        })
+    };
+    match run() {
+        Ok((outcome, revision)) => Reply::new(node, profile, outcome, revision),
+        Err(_) => Reply::new(node, profile, Outcome::Unavailable, None),
+    }
+}
+
 pub(crate) fn discover_hermes(
     file: &Path,
     node: &str,
@@ -503,6 +558,17 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
         docker.validate()?;
     }
     skillstore_backup::validate(&policy.skillstore_backup, &policy.hermes_root)?;
+    let mut plugin_profiles = HashSet::new();
+    ensure!(policy.hermes_skillstore_plugin.len() <= 32);
+    for entry in &policy.hermes_skillstore_plugin {
+        ensure!(entry.valid() && plugin_profiles.insert((&entry.root, &entry.profile)));
+        let root = policy
+            .hermes_root
+            .iter()
+            .find(|r| r.id == entry.root)
+            .ok_or_else(|| anyhow::anyhow!("unknown Hermes plugin root"))?;
+        ensure!(!entry.artifact.starts_with(&root.path) && !root.path.starts_with(&entry.artifact));
+    }
     if let Some(install) = &policy.skillstore_install {
         skillstore_install::validate(install)?;
     }
@@ -652,6 +718,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::Docker { .. }
         | Request::DiscoverHermes { .. }
         | Request::SkillstoreInstall { .. }
+        | Request::HermesSkillstorePlugin { .. }
         | Request::SkillstoreBackup { .. } => {
             anyhow::bail!("expected an inventory or service request")
         }
@@ -672,6 +739,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::Docker { .. }
         | Request::DiscoverHermes { .. }
         | Request::SkillstoreInstall { .. }
+        | Request::HermesSkillstorePlugin { .. }
         | Request::SkillstoreBackup { .. } => unreachable!(),
         Request::Act {
             id,

@@ -1511,6 +1511,72 @@
             badge(status, entry.registered.length ? "good" : "")),
           text(`${node} / ${root.value} / ${entry.id}`),
         );
+        if (entry.registered.length === 1 && machine) {
+          const rootId = root.value;
+          const route = "hermes-skillstore-plugin/" +
+            [node, rootId, entry.id].map(encodeURIComponent).join("/");
+          const current = session;
+          const pane = el("div");
+          const status = el("p");
+          status.setAttribute("aria-live", "polite");
+          const buttons = box("row");
+          const stillSelected = () => current === session && pane.isConnected &&
+            tab === "Hermes" && $("machine").value === node &&
+            root.value === rootId && profile.value === entry.id;
+          const report = ({ outcome, version, review }) => {
+            if (!stillSelected()) return;
+            buttons.replaceChildren();
+            if (outcome === "ready" && review) {
+              status.textContent = `Ready to install Skillstore ${version} in ${node} / ${rootId} / ${entry.id}. It will remain disabled. No settings, skills, or registry data will change.`;
+              const confirm = btn("Install disabled plugin", async () => {
+                if (!stillSelected() || confirm.disabled) return;
+                for (const button of buttons.querySelectorAll("button")) button.disabled = true;
+                status.textContent = "Installing the verified release files…";
+                try {
+                  const answer = await api(route, { review });
+                  report(answer);
+                } catch (error) {
+                  if (!stillSelected()) return;
+                  buttons.replaceChildren();
+                  if (error.message === "401") logout("Access key not accepted.");
+                  else status.textContent = "Installation was not verified. Review the current state before trying again.";
+                }
+              });
+              buttons.append(confirm, btn("Cancel plugin install", () => {
+                buttons.replaceChildren();
+                status.textContent = "Cancelled. No changes made.";
+              }));
+            } else if (outcome === "installed" || outcome === "present") {
+              status.textContent = outcome === "installed"
+                ? `Skillstore ${version} was installed and is disabled. Configure and enable it separately in Hermes when ready.`
+                : `The verified Skillstore ${version} files are already present and disabled. No changes made.`;
+            } else if (outcome === "changed") {
+              status.textContent = "The profile or approval changed. Review it again before installing.";
+            } else {
+              status.textContent = "Plugin installation could not be verified. Check the owner’s grant, staged release files, and selected profile before retrying.";
+            }
+          };
+          const setup = el("a", "Prepare the owner’s Skillstore plugin grant");
+          setup.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/hermes-skillstore-plugin.md";
+          setup.target = "_blank";
+          setup.rel = "noopener noreferrer";
+          let previewing = false;
+          const opener = btn("Review Skillstore plugin install", async () => {
+            if (previewing || buttons.querySelector("button:disabled")) return;
+            previewing = true;
+            buttons.replaceChildren();
+            status.textContent = "Checking the selected profile and staged files…";
+            try { report(await api(route)); } catch (error) {
+              if (!stillSelected()) return;
+              if (error.message === "401") logout("Access key not accepted.");
+              else status.textContent = "Plugin installation is unavailable on this helper.";
+            } finally {
+              previewing = false;
+            }
+          });
+          pane.append(box("row", opener, setup), status, buttons);
+          review.append(pane);
+        }
         if (backup && machine) {
           const rootId = root.value;
           const backupEntry = el("div");

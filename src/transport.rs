@@ -242,6 +242,33 @@ impl Machine {
         );
         Ok(reply)
     }
+    pub async fn hermes_skillstore_plugin(
+        &self,
+        root: &Path,
+        access: Access<'_>,
+        profile: Review,
+        request: crate::hermes_skillstore_plugin::Operation,
+    ) -> Result<crate::hermes_skillstore_plugin::Reply> {
+        let preview = matches!(
+            request,
+            crate::hermes_skillstore_plugin::Operation::Preview {}
+        );
+        let req = Request::HermesSkillstorePlugin {
+            node: self.id.clone(),
+            profile: profile.clone(),
+            request,
+        };
+        let bytes = self
+            .exchange(root, access, req, Duration::from_secs(12))
+            .await?;
+        let reply: crate::hermes_skillstore_plugin::Reply = serde_json::from_slice(&bytes)?;
+        ensure!(
+            reply.validate(&self.id, &profile, preview),
+            "wrong Hermes profile plugin response"
+        );
+        Ok(reply)
+    }
+
     async fn exchange(
         &self,
         root: &Path,
