@@ -1129,6 +1129,17 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
     dispatch_with_service_check(node, layout, operation, stopped_service)
 }
 
+struct StateLock<'a>(&'a File);
+
+impl Drop for StateLock<'_> {
+    fn drop(&mut self) {
+        // Another thread may have just forked a child that still holds a copy
+        // of this close-on-exec descriptor. End admission when the operation
+        // completes, rather than waiting for that unrelated child to exec.
+        let _ = self.0.unlock();
+    }
+}
+
 fn dispatch_with_service_check(
     node: &str,
     layout: &Layout,
@@ -1161,6 +1172,7 @@ fn dispatch_with_service_check(
     if locked.is_err() {
         return Ok(empty.reply(node, layout, Outcome::Unknown, ticket, None));
     }
+    let _lock = StateLock(&state.file);
     let binding = layout.binding(node, &state);
     match read_receipt(&state, layout.uid) {
         Ok(Some(receipt)) => {
@@ -1400,6 +1412,21 @@ mod tests {
 
     fn harmless() -> Fixture {
         Fixture::new(Path::new("/usr/bin/false"))
+    }
+
+    #[test]
+    fn completed_admission_unlocks_even_with_a_retained_descriptor() {
+        let fixture = harmless();
+        let state = File::open(&fixture.policy.state).unwrap();
+        let copied_for_child = state.try_clone().unwrap();
+        let separate_request = File::open(&fixture.policy.state).unwrap();
+        state.try_lock().unwrap();
+        let guard = StateLock(&state);
+        assert!(separate_request.try_lock().is_err());
+        drop(guard);
+        drop(state);
+        separate_request.try_lock().unwrap();
+        drop(copied_for_child);
     }
 
     #[test]
