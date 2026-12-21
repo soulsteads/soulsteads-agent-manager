@@ -119,6 +119,9 @@ HELP
         cp -R "$release/LICENSE" "$release/NOTICE" "$release/dependency-notices" "$state/notices/"
     fi
     openssl rand -hex 32 > "$state/key"
+    if "$exe" account-setup --help >/dev/null 2>&1; then
+        : > "$state/owner-setup-required"
+    fi
     printf '[[machine]]\nid = "local"\nlocal = "%s/node.toml"\n' "$state" > "$state/fleet.toml"
     printf 'id = "local"\n[[resource]]\nid = "console"\nkind = "manager"\nport = %s\n' "$port" > "$state/node.toml"
     printf '%s\n' '{"op":"inventory","node":"local"}' | "$exe" node "$state/node.toml" >/dev/null
@@ -182,7 +185,12 @@ PLIST
             sleep 4
             if final_pid=$(job_pid) && [[ $final_pid == "$pid" ]] &&
                 status_is / 200 && status_is /api/fleet 401; then
-                printf 'Open %s/\nSign in with the key stored in %s/key. Keep it private.\n' "$url" "$state"
+                if [[ -f $state/owner-setup-required ]]; then
+                    printf 'Open %s/ to create your account. The private setup key is stored in %s/key.\n' "$url" "$state"
+                    printf 'For local terminal setup: %s account-setup %s\n' "$exe" "$state"
+                else
+                    printf 'Open %s/\nSign in with the key stored in %s/key. Keep it private.\n' "$url" "$state"
+                fi
                 printf 'Installed %s\nService: %s\n' "$exe" "$file"
                 exit 0
             fi

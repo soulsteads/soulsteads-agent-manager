@@ -599,6 +599,47 @@ state = ${JSON.stringify(file("skillstore-owner/receipts"))}`);
       assert.equal(writes.length, 1);
       assert.equal(new URL(writes[0]).pathname, "/api/skillstore-install/" + selected);
       console.log(`PASS ${engine}: exact ${selected} opt-in, strict and inert preview, single owner install, lost response and reload readback, no start or enable, 320px`);
+      // Exercise the upgrade-specific browser flow using host replies. The
+      // executable replacement and stopped-service gate use Rust fixtures.
+      const previousPin = digest;
+      const candidate = "a".repeat(64);
+      const upgradeRevision = "b".repeat(64);
+      let upgraded = false;
+      const upgradeRoute = async route => {
+        const req = route.request();
+        const address = new URL(req.url()).pathname;
+        if (address.endsWith("/latest")) {
+          return route.fulfill({ json: null });
+        }
+        const isPreview = address.endsWith("/preview");
+        if (req.method() === "POST") {
+          const request = req.postDataJSON();
+          assert.equal(request.revision, upgradeRevision);
+          upgraded = true;
+        }
+        return route.fulfill({json: {
+          node: selected, replaces_sha256: previousPin, artifact_sha256: candidate,
+          outcome: upgraded ? "verified" : "ready",
+          revision: isPreview && !upgraded ? upgradeRevision : null,
+          ticket: req.method() === "POST" ? req.postDataJSON().ticket : null,
+          executable_verified: upgraded, registry_initialized: true, unit_present: true,
+        }});
+      };
+      await page.route(installUrl + "**", upgradeRoute);
+      try {
+        await button("Check installation status").press("Enter");
+        await button("Preview upgrade").press("Enter");
+        await button("Confirm upgrade").waitFor();
+        assert(await page.getByText(previousPin, { exact: true }).isVisible());
+        assert(await page.getByText(candidate, { exact: true }).isVisible());
+        assert.equal(upgraded, false);
+        await button("Confirm upgrade").press("Enter");
+        await page.getByText("Upgrade verified. Service remains stopped.", { exact: true }).waitFor();
+        assert.equal(upgraded, true);
+      } finally {
+        await page.unroute(installUrl + "**", upgradeRoute);
+      }
+
     }
     assert.deepEqual(errors, []);
     console.log(`PASS ${engine}: restricted SSH, private staging, legacy and current manual activation, fresh review, duplicate labels, late responses, remote readback, rename, unknown host and 320px`);

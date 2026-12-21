@@ -59,7 +59,7 @@ local = '${root}/node.toml'
       page.setDefaultTimeout(10_000);
       await page.goto(url);
       await page.locator("#key").fill(key);
-      await page.locator("#signin button").click();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.locator("#shell").waitFor();
       if (await page.locator("#menu").isVisible()) await page.locator("#menu").click();
       await page.getByRole("button", { name: "Hermes", exact: true }).click();

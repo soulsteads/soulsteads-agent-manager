@@ -1,3 +1,5 @@
+mod messaging_health;
+
 use crate::disk::{self, Enrollment};
 use crate::docker;
 use crate::hermes::{self, Discovery, Root};
@@ -29,6 +31,8 @@ struct Policy {
     hermes_root: Vec<Root>,
     skillstore_install: Option<InstallPolicy>,
     #[serde(default)]
+    hermes_skillstore_plugin: Vec<crate::hermes_skillstore_plugin::Enrollment>,
+    #[serde(default)]
     skillstore_backup: Vec<skillstore_backup::Enrollment>,
     #[serde(default)]
     storage: Vec<Enrollment>,
@@ -49,6 +53,8 @@ struct Resource {
     agents: Vec<String>,
     display_name: Option<String>,
     hermes_plugins: Option<crate::hermes_plugins::Enrollment>,
+    #[serde(default)]
+    messaging_web_health: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -61,6 +67,8 @@ pub enum Kind {
     Router,
     Workboard,
     Gateway,
+    Harness,
+    Forge,
     Skillstore,
 }
 #[derive(Serialize, Deserialize)]
@@ -90,6 +98,11 @@ pub enum Request {
         node: String,
         request: InstallOperation,
     },
+    HermesSkillstorePlugin {
+        node: String,
+        profile: hermes::Review,
+        request: crate::hermes_skillstore_plugin::Operation,
+    },
     SkillstoreBackup {
         node: String,
         request: BackupCall,
@@ -118,6 +131,8 @@ pub struct Item {
     pub unit: Option<String>,
     pub service: Option<Service>,
     pub listening: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messaging_web_responded: Option<bool>,
     pub revision: String,
     pub agents: Vec<String>,
 }
@@ -162,8 +177,10 @@ pub(crate) const MAX_INVENTORY_RESOURCES: usize = 128;
 const INVENTORY_CONCURRENCY: usize = 16;
 const OBSERVE_TIMEOUT: Duration = Duration::from_secs(3);
 const PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const MESSAGING_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 pub(crate) const INVENTORY_PROBE_BUDGET: Duration = OBSERVE_TIMEOUT
     .saturating_add(PORT_PROBE_TIMEOUT)
+    .saturating_add(MESSAGING_HEALTH_TIMEOUT)
     .saturating_mul(MAX_INVENTORY_RESOURCES.div_ceil(INVENTORY_CONCURRENCY) as u32);
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -294,17 +311,29 @@ impl Resource {
                 actions.push(Action::Start);
             }
         }
-        let listening = if let Some(port) = self.port {
-            Some(matches!(
-                timeout(
-                    PORT_PROBE_TIMEOUT,
-                    TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
-                )
-                .await,
-                Ok(Ok(_))
-            ))
+        let (listening, messaging_web_responded) = if let Some(port) = self.port {
+            let stream = timeout(
+                PORT_PROBE_TIMEOUT,
+                TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)),
+            )
+            .await;
+            let listening = matches!(stream, Ok(Ok(_)));
+            let responded = if self.messaging_web_health {
+                Some(match stream {
+                    Ok(Ok(stream)) => timeout(
+                        MESSAGING_HEALTH_TIMEOUT,
+                        messaging_health::responds(stream, port),
+                    )
+                    .await
+                    .unwrap_or(false),
+                    _ => false,
+                })
+            } else {
+                None
+            };
+            (Some(listening), responded)
         } else {
-            None
+            (None, None)
         };
         let mut item = Item {
             id: self.id.clone(),
@@ -314,6 +343,7 @@ impl Resource {
             unit: self.unit.clone(),
             service,
             listening,
+            messaging_web_responded: None,
             revision: String::new(),
             agents: self.agents.clone(),
         };
@@ -321,6 +351,8 @@ impl Resource {
         hash.update(policy);
         hash.update(serde_json::to_vec(&item).unwrap());
         item.revision = format!("{:x}", hash.finalize());
+        // Endpoint response is display evidence, not authority to control a unit.
+        item.messaging_web_responded = messaging_web_responded;
         // Elapsed time is display data, not a change to action authority.
         if let Some(service) = &mut item.service {
             service.uptime_seconds = monotonic_us().and_then(|now| service.uptime_at(now));
@@ -437,6 +469,54 @@ pub(crate) fn policy_ids(file: &Path, node: &str) -> Result<HashSet<String>> {
     Ok(policy.resource.into_iter().map(|r| r.id).collect())
 }
 
+pub(crate) fn hermes_skillstore_plugin(
+    file: &Path,
+    node: &str,
+    profile: &hermes::Review,
+    request: &crate::hermes_skillstore_plugin::Operation,
+) -> crate::hermes_skillstore_plugin::Reply {
+    use crate::hermes_skillstore_plugin::{self as plugin, Outcome, Reply};
+    let run = || -> Result<_> {
+        let mut handle = open_regular_file(file, "node policy")?;
+        let stat = rustix::fs::fstat(&handle)?;
+        ensure!(stat.st_uid == crate::policy_edit::owner_uid() && stat.st_mode & 0o077 == 0);
+        if matches!(request, plugin::Operation::Confirm { .. }) {
+            handle.try_lock()?;
+        }
+        let mut text = String::new();
+        (&mut handle).take(1024 * 1024).read_to_string(&mut text)?;
+        let policy = parse_policy(&text, node)?;
+        let grant = policy
+            .hermes_skillstore_plugin
+            .iter()
+            .find(|g| g.root == profile.root && g.profile == profile.profile)
+            .ok_or_else(|| anyhow::anyhow!("not enrolled"))?;
+        let root = policy
+            .hermes_root
+            .iter()
+            .find(|r| r.id == grant.root)
+            .ok_or_else(|| anyhow::anyhow!("unknown root"))?;
+        let expected = hermes::profile_path(&root.path, &profile.profile);
+        ensure!(
+            policy
+                .resource
+                .iter()
+                .filter(|r| r.kind == Kind::Hermes && r.path.as_ref() == Some(&expected))
+                .count()
+                == 1
+        );
+        let retained = hermes::retained_profile(&policy.hermes_root, profile)?;
+        plugin::run(grant, &retained, &text, request, || {
+            ensure!(read_regular_file(file, "node policy")? == text);
+            Ok(())
+        })
+    };
+    match run() {
+        Ok((outcome, revision)) => Reply::new(node, profile, outcome, revision),
+        Err(_) => Reply::new(node, profile, Outcome::Unavailable, None),
+    }
+}
+
 pub(crate) fn discover_hermes(
     file: &Path,
     node: &str,
@@ -509,6 +589,17 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
         docker.validate()?;
     }
     skillstore_backup::validate(&policy.skillstore_backup, &policy.hermes_root)?;
+    let mut plugin_profiles = HashSet::new();
+    ensure!(policy.hermes_skillstore_plugin.len() <= 32);
+    for entry in &policy.hermes_skillstore_plugin {
+        ensure!(entry.valid() && plugin_profiles.insert((&entry.root, &entry.profile)));
+        let root = policy
+            .hermes_root
+            .iter()
+            .find(|r| r.id == entry.root)
+            .ok_or_else(|| anyhow::anyhow!("unknown Hermes plugin root"))?;
+        ensure!(!entry.artifact.starts_with(&root.path) && !root.path.starts_with(&entry.artifact));
+    }
     if let Some(install) = &policy.skillstore_install {
         skillstore_install::validate(install)?;
     }
@@ -543,6 +634,10 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
                 && r.agents.len() <= 32
                 && r.agents.iter().all(|s| valid(s)),
             "invalid resource"
+        );
+        ensure!(
+            !r.messaging_web_health || r.kind == Kind::Messaging && r.port.is_some(),
+            "Messaging web health needs a messaging resource and port"
         );
         if r.kind == Kind::Manager {
             ensure!(
@@ -715,6 +810,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::DiscoverHermes { .. }
         | Request::HermesPlugins { .. }
         | Request::SkillstoreInstall { .. }
+        | Request::HermesSkillstorePlugin { .. }
         | Request::SkillstoreBackup { .. } => {
             anyhow::bail!("expected an inventory or service request")
         }
@@ -736,6 +832,7 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::DiscoverHermes { .. }
         | Request::HermesPlugins { .. }
         | Request::SkillstoreInstall { .. }
+        | Request::HermesSkillstorePlugin { .. }
         | Request::SkillstoreBackup { .. } => unreachable!(),
         Request::Act {
             id,

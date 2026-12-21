@@ -2,8 +2,10 @@ mod disk;
 mod docker;
 mod hermes;
 mod hermes_plugins;
+mod hermes_skillstore_plugin;
 mod journal;
 mod node;
+mod owner;
 mod policy_edit;
 mod recovery;
 mod skillstore_backup;
@@ -80,6 +82,15 @@ enum Command {
         #[arg(long, default_value_t = 7810, value_parser = clap::value_parser!(u16).range(1..))]
         port: u16,
     },
+    /// Create the first console owner in an existing private Manager directory.
+    AccountSetup {
+        root: PathBuf,
+        #[arg(long)]
+        username: Option<String>,
+        /// Generate a password and print it once on the local terminal.
+        #[arg(long)]
+        generate: bool,
+    },
     /// Start a loopback-only management console for this private directory.
     Serve {
         root: PathBuf,
@@ -127,6 +138,60 @@ async fn main() -> Result<()> {
             output,
             edit,
         } => policy_edit::stage(&node, &policy, &resource, &expected_sha256, &output, edit)?,
+        Command::AccountSetup {
+            root,
+            username,
+            generate,
+        } => {
+            owner::private_root(&root)?;
+            ensure!(
+                matches!(
+                    owner::setup(&root)?,
+                    owner::Setup::Legacy | owner::Setup::Required
+                ),
+                "owner account already exists"
+            );
+            let username = match username {
+                Some(value) => value,
+                None => {
+                    use std::io::{IsTerminal, Write};
+                    ensure!(
+                        std::io::stdin().is_terminal(),
+                        "pass --username or use a terminal"
+                    );
+                    eprint!("Owner username: ");
+                    std::io::stderr().flush()?;
+                    let mut value = String::new();
+                    std::io::stdin().read_line(&mut value)?;
+                    value.trim().to_owned()
+                }
+            };
+            use std::io::IsTerminal;
+            ensure!(
+                std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+                "run owner setup in a private terminal"
+            );
+            let password = if generate {
+                None
+            } else {
+                let password = rpassword::prompt_password("Password (at least 15 characters): ")?;
+                ensure!(
+                    password == rpassword::prompt_password("Repeat password: ")?,
+                    "passwords do not match"
+                );
+                Some(password)
+            };
+            let credentials = owner::Credentials {
+                username,
+                password,
+                generate,
+            };
+            let fresh = owner::setup_account(&root, &credentials)?;
+            println!("Owner account created. Use the username and password in the web console.");
+            if let Some(fresh) = fresh {
+                println!("Save this generated password now; it will not be shown again: {fresh}");
+            }
+        }
         Command::Serve { root, port } => web::serve(root, port).await?,
         Command::Node { config } => {
             let mut bytes = Vec::new();
@@ -161,6 +226,13 @@ async fn main() -> Result<()> {
                 node::Request::SkillstoreInstall { node, request } => {
                     serde_json::to_string(&node::skillstore_install(&config, &node, request)?)?
                 }
+                node::Request::HermesSkillstorePlugin {
+                    node,
+                    profile,
+                    request,
+                } => serde_json::to_string(&node::hermes_skillstore_plugin(
+                    &config, &node, &profile, &request,
+                ))?,
                 node::Request::SkillstoreBackup { node, request } => {
                     serde_json::to_string(&node::skillstore_backup(&config, &node, request).await)?
                 }

@@ -46,7 +46,7 @@ jobs:
           CARGO_INCREMENTAL: '0'
         with:
           workspaces: . -> target
-          key: manager-release-${{ matrix.runner }}-${{ hashFiles('Cargo.lock') }}
+          key: manager-release-${{ matrix.runner }}
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

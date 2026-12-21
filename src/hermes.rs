@@ -495,6 +495,16 @@ pub(crate) struct RetainedProfile {
 }
 
 impl RetainedProfile {
+    pub(crate) fn directory_fd(&self) -> Result<OwnedFd> {
+        self.recheck()?;
+        let profile = &self.scan.profiles[&self.profile];
+        let dir = profile
+            .dir
+            .as_ref()
+            .unwrap_or_else(|| self.scan.chain.last().unwrap());
+        Ok(rustix::io::dup(&dir.fd)?)
+    }
+
     pub(crate) fn recheck(&self) -> Result<()> {
         self.scan.recheck_discovery(&self.root)?;
         let uid = crate::policy_edit::owner_uid();

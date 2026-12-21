@@ -243,6 +243,28 @@ dialog,
   font-weight: 650;
 }
 
+#signin > div:not(.identity) + div {
+  margin-top: 12px;
+}
+
+#generate-field label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+#signin #owner-generate {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+}
+
+#generated-saved,
+#owner-enroll {
+  margin-top: 8px;
+}
+
 #problem {
   margin: 6px 0 8px;
   min-height: 1.5em;
@@ -1353,4 +1375,49 @@ iframe {
   [aria-pressed="true"] {
     border-color: Highlight;
   }
+}
+
+.software-catalog {
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+}
+.software-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.software-card :is(h2, h3, p, ul) {
+  margin: 0;
+}
+.software-card h3 {
+  font-size: 0.9rem;
+}
+.software-card ul {
+  padding-inline-start: 18px;
+}
+.software-card li + li {
+  margin-top: 6px;
+}
+.software-card .software-resource {
+  justify-content: space-between;
+}
+.software-card button {
+  justify-self: start;
+}
+
+.software-connections {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.service-recovery {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.service-recovery h2 {
+  margin: 0;
+}
+.service-recovery li + li {
+  margin-top: 4px;
 }

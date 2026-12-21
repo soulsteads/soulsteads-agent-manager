@@ -18,6 +18,7 @@
     <script defer src="/vault-provider.js"></script>
     <script defer src="/vault.js"></script>
     <script defer src="/skillstore-backup.js"></script>
+    <script defer src="/software.js"></script>
     <script defer src="/manager.js"></script>
   </head>
   <body>
@@ -30,11 +31,30 @@
             <h1>Agent Manager</h1>
           </div>
         </div>
-        <p class="signin-intro">Sign in to view your private Agent inventory.</p>
-        <label for="key">Access key</label>
-        <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
+        <p id="signin-intro" class="signin-intro">Sign in to view your private Agent inventory.</p>
+        <div id="key-field">
+          <label for="key" id="key-label">Access key</label>
+          <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
+        </div>
+        <div id="username-field" hidden>
+          <label for="owner-username">Username</label>
+          <input id="owner-username" autocomplete="username" maxlength="48" />
+        </div>
+        <div id="password-field" hidden>
+          <label for="owner-password">Password</label>
+          <input type="password" id="owner-password" maxlength="512" />
+        </div>
+        <div id="generate-field" hidden>
+          <label for="owner-generate"><input type="checkbox" id="owner-generate" /> Generate a password for me</label>
+        </div>
+        <div id="generated-field" hidden>
+          <label for="generated-password">Generated password. Save it now; it is shown only once.</label>
+          <input id="generated-password" autocomplete="off" readonly />
+          <button id="generated-saved" type="button">I saved it</button>
+        </div>
         <p id="problem" role="status"></p>
-        <button class="primary">Sign in</button>
+        <button id="signin-submit" class="primary">Sign in</button>
+        <button id="owner-enroll" type="button" hidden>Create an owner account</button>
       </form>
     </main>
     <div id="shell" hidden>
@@ -64,6 +84,13 @@
           </div>
         </header>
         <p id="notice" role="status"></p>
+        <section id="serviceRecovery" class="card service-recovery" aria-labelledby="serviceRecoveryTitle" hidden>
+          <div class="row section-header">
+            <h2 id="serviceRecoveryTitle" tabindex="-1">Restart follow-up</h2>
+            <button type="button" id="dismissRecovery">Dismiss</button>
+          </div>
+          <div id="serviceRecoveryDetails" aria-live="polite"></div>
+        </section>
         <section id="overviewSummary" aria-label="Inventory coverage and findings" hidden>
           <div id="overviewMetrics"></div>
           <details class="coverage-note">
@@ -96,6 +123,22 @@
             <h2>Discover Hermes profiles</h2>
             <button id="manualHermes" type="button">Add profile manually</button>
           </div>
+          <details id="hermesInstall" class="card">
+            <summary>Install or update Hermes on this machine</summary>
+            <p id="hermesInstallTarget">Select a machine first.</p>
+            <div id="hermesInstallSteps" hidden>
+              <p>These steps are for the account that will own Hermes on the selected machine. Manager does not run the installer or updater over its restricted SSH connection.</p>
+              <ol>
+                <li>Check whether Hermes is already installed. Use <code>hermes --version</code> in the owner’s terminal.</li>
+                <li>For a new install, follow the official Hermes instructions for that host. For an existing install, follow the update instructions for that installation method and back up the profiles and service configuration first.</li>
+                <li>Complete provider and gateway setup privately on the host. Do not enter model keys, chat credentials, or a provider sign-in here.</li>
+                <li>Return here and refresh. If discovery is not enabled, approve the Hermes parent root on the host or choose <strong>Add profile manually</strong>.</li>
+              </ol>
+              <p><a href="https://hermes-agent.nousresearch.com/" target="_blank" rel="noopener noreferrer">Official Hermes installer and docs</a> ·
+                <a href="https://github.com/NousResearch/hermes-agent/releases" target="_blank" rel="noopener noreferrer">Hermes release notes</a></p>
+              <p>Manager currently controls only explicitly granted Linux user services. A Hermes installation on another platform does not automatically make its gateway manageable here.</p>
+            </div>
+          </details>
           <div id="discoveryResults"></div>
         </section>
         <div id="content" tabindex="-1"></div>

@@ -31,7 +31,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
-          key: manager-debug-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+          key: manager-debug-${{ matrix.os }}
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -40,6 +40,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: python3 tests/fleet.py
+      - run: python3 tests/owner_cli.py
       - run: python3 tests/install.py
       - run: target/debug/soulsteads-agent-manager --version
 

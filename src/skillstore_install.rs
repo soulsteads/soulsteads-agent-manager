@@ -19,9 +19,13 @@ use std::{
 };
 use uuid::Uuid;
 
+mod upgrade;
+use upgrade::{backup_verified, inspect_previous, stopped_service, upgrade};
+
 const UNIT: &str = "soulsteads-agent-skillstore.service";
 const RECEIPT: &str = "skillstore-install.json";
 const COMPLETE_RECEIPT: &str = "skillstore-install-verified.json";
+const BACKUP: &str = "skillstore-previous-executable";
 const MAX_ARTIFACT: u64 = 128 * 1024 * 1024;
 const MAX_METADATA: u64 = 16 * 1024;
 const MAX_DEPTH: usize = 32;
@@ -33,6 +37,7 @@ const CHILD_TIMEOUT: Duration = Duration::from_secs(12);
 pub struct InstallPolicy {
     pub artifact: PathBuf,
     pub artifact_sha256: String,
+    pub replaces_sha256: Option<String>,
     pub executable: PathBuf,
     pub registry: PathBuf,
     pub reviewer: String,
@@ -84,6 +89,8 @@ pub enum Outcome {
 pub struct Reply {
     pub node: String,
     pub artifact_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces_sha256: Option<String>,
     pub revision: Option<String>,
     pub ticket: Option<Uuid>,
     pub outcome: Outcome,
@@ -136,7 +143,11 @@ pub fn validate(policy: &InstallPolicy) -> Result<()> {
         "invalid Skillstore installer paths"
     );
     ensure!(
-        hex(&policy.artifact_sha256, 64),
+        hex(&policy.artifact_sha256, 64)
+            && policy
+                .replaces_sha256
+                .as_deref()
+                .is_none_or(|pin| hex(pin, 64) && pin != policy.artifact_sha256),
         "invalid Skillstore artifact digest"
     );
     ensure!(
@@ -344,24 +355,25 @@ impl<'a> Layout<'a> {
     }
 
     fn binding(&self, node: &str, state: &Directory) -> String {
-        digest(
-            &serde_json::to_vec(&json!([
-                "skillstore-install/v1",
-                node,
-                self.uid,
-                self.policy.artifact,
-                self.policy.artifact_sha256,
-                self.policy.executable,
-                self.policy.registry,
-                self.policy.reviewer,
-                self.policy.state,
-                self.home,
-                self.config,
-                self.unit,
-                state.chain,
-            ]))
-            .expect("validated paths are UTF-8"),
-        )
+        let mut fields = json!([
+            "skillstore-install/v1",
+            node,
+            self.uid,
+            self.policy.artifact,
+            self.policy.artifact_sha256,
+            self.policy.executable,
+            self.policy.registry,
+            self.policy.reviewer,
+            self.policy.state,
+            self.home,
+            self.config,
+            self.unit,
+            state.chain,
+        ]);
+        if let Some(pin) = &self.policy.replaces_sha256 {
+            fields.as_array_mut().unwrap().push(json!(pin));
+        }
+        digest(&serde_json::to_vec(&fields).expect("validated paths are UTF-8"))
     }
 
     fn unit_bytes(&self) -> Vec<u8> {
@@ -635,6 +647,7 @@ impl Stages {
         Reply {
             node: node.into(),
             artifact_sha256: layout.policy.artifact_sha256.clone(),
+            replaces_sha256: layout.policy.replaces_sha256.clone(),
             revision,
             ticket,
             outcome,
@@ -1098,6 +1111,7 @@ pub fn dispatch(node: &str, policy: &InstallPolicy, operation: Operation) -> Res
             return Ok(Reply {
                 node: node.into(),
                 artifact_sha256: policy.artifact_sha256.clone(),
+                replaces_sha256: policy.replaces_sha256.clone(),
                 revision: None,
                 ticket: request_ticket,
                 outcome: Outcome::Refused,
@@ -1112,6 +1126,26 @@ pub fn dispatch(node: &str, policy: &InstallPolicy, operation: Operation) -> Res
 }
 
 fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Reply> {
+    dispatch_with_service_check(node, layout, operation, stopped_service)
+}
+
+struct StateLock<'a>(&'a File);
+
+impl Drop for StateLock<'_> {
+    fn drop(&mut self) {
+        // Another thread may have just forked a child that still holds a copy
+        // of this close-on-exec descriptor. End admission when the operation
+        // completes, rather than waiting for that unrelated child to exec.
+        let _ = self.0.unlock();
+    }
+}
+
+fn dispatch_with_service_check(
+    node: &str,
+    layout: &Layout,
+    operation: Operation,
+    check_stopped: impl Fn(&Layout) -> bool,
+) -> Result<Reply> {
     let ticket = match &operation {
         Operation::Confirm { ticket, .. } | Operation::Readback { ticket } => Some(*ticket),
         _ => None,
@@ -1138,6 +1172,7 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
     if locked.is_err() {
         return Ok(empty.reply(node, layout, Outcome::Unknown, ticket, None));
     }
+    let _lock = StateLock(&state.file);
     let binding = layout.binding(node, &state);
     match read_receipt(&state, layout.uid) {
         Ok(Some(receipt)) => {
@@ -1155,7 +1190,11 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
                 Outcome::Conflict
             } else {
                 match &receipt.installed {
-                    Some(expected) if stages.installed(expected) => Outcome::Verified,
+                    Some(expected)
+                        if stages.installed(expected) && backup_verified(layout, &state) =>
+                    {
+                        Outcome::Verified
+                    }
                     Some(_) => Outcome::Conflict,
                     None => Outcome::Unknown,
                 }
@@ -1172,16 +1211,37 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
         Ok(targets) => targets,
         Err(_) => return Ok(empty.reply(node, layout, Outcome::Refused, ticket, None)),
     };
-    if !targets.pristine(layout)? {
-        return Ok(targets
-            .stages(layout)
-            .reply(node, layout, Outcome::Conflict, ticket, None));
-    }
+    let previous = if let Some(pin) = &layout.policy.replaces_sha256 {
+        match inspect_previous(layout, &targets, pin) {
+            Ok(old) if state.at(OsStr::new(BACKUP))?.is_none() && check_stopped(layout) => {
+                Some(old)
+            }
+            _ => {
+                return Ok(targets.stages(layout).reply(
+                    node,
+                    layout,
+                    Outcome::Conflict,
+                    ticket,
+                    None,
+                ));
+            }
+        }
+    } else {
+        if !targets.pristine(layout)? {
+            return Ok(targets
+                .stages(layout)
+                .reply(node, layout, Outcome::Conflict, ticket, None));
+        }
+        None
+    };
     let mut artifact = match Artifact::open(layout) {
         Ok(artifact) => artifact,
         Err(_) => return Ok(empty.reply(node, layout, Outcome::Refused, ticket, None)),
     };
-    let revision = artifact.revision(&targets, &binding)?;
+    let mut revision = artifact.revision(&targets, &binding)?;
+    if let Some(old) = &previous {
+        revision = digest(&serde_json::to_vec(&json!([revision, old.inspectable()]))?);
+    }
     match operation {
         Operation::Status => Ok(empty.reply(node, layout, Outcome::Ready, None, None)),
         Operation::Preview => Ok(empty.reply(node, layout, Outcome::Ready, None, Some(revision))),
@@ -1203,7 +1263,17 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
                 installed: None,
             };
             publish_receipt(&state, &receipt)?;
-            let result = apply(layout, &targets, &mut artifact);
+            let result = match previous {
+                Some(mut old) => upgrade(
+                    layout,
+                    &state,
+                    &targets,
+                    &mut artifact,
+                    &mut old,
+                    &check_stopped,
+                ),
+                None => apply(layout, &targets, &mut artifact),
+            };
             if let Ok(verified) = result {
                 ensure!(
                     Directory::owned(&layout.policy.state, layout.uid, true, false)?.chain
@@ -1216,11 +1286,9 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
             let stages = Targets::open(layout)
                 .ok()
                 .map_or_else(Stages::default, |targets| targets.stages(layout));
-            let outcome = if receipt
-                .installed
-                .as_ref()
-                .is_some_and(|expected| stages.installed(expected))
-            {
+            let outcome = if receipt.installed.as_ref().is_some_and(|expected| {
+                stages.installed(expected) && backup_verified(layout, &state)
+            }) {
                 Outcome::Verified
             } else {
                 Outcome::Unknown
@@ -1233,6 +1301,7 @@ fn dispatch_in(node: &str, layout: &Layout, operation: Operation) -> Result<Repl
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::upgrade::stopped_unit;
     use super::*;
     use std::{
         fs,
@@ -1283,6 +1352,7 @@ mod tests {
             let policy = InstallPolicy {
                 artifact,
                 artifact_sha256: digest(&bytes),
+                replaces_sha256: None,
                 executable: base.join("bin/Skillstore $fixture%\""),
                 registry: base.join("registries/-private registry"),
                 reviewer: "test-reviewer".into(),
@@ -1342,6 +1412,21 @@ mod tests {
 
     fn harmless() -> Fixture {
         Fixture::new(Path::new("/usr/bin/false"))
+    }
+
+    #[test]
+    fn completed_admission_unlocks_even_with_a_retained_descriptor() {
+        let fixture = harmless();
+        let state = File::open(&fixture.policy.state).unwrap();
+        let copied_for_child = state.try_clone().unwrap();
+        let separate_request = File::open(&fixture.policy.state).unwrap();
+        state.try_lock().unwrap();
+        let guard = StateLock(&state);
+        assert!(separate_request.try_lock().is_err());
+        drop(guard);
+        drop(state);
+        separate_request.try_lock().unwrap();
+        drop(copied_for_child);
     }
 
     #[test]
@@ -1566,6 +1651,142 @@ mod tests {
             executable
         );
         assert!(!fixture.config.exists());
+    }
+
+    fn upgrade_fixture() -> Fixture {
+        let mut f = harmless();
+        let prior = fs::read("/usr/bin/true").unwrap();
+        file(&f.policy.executable, &prior, 0o700);
+        f.policy.replaces_sha256 = Some(digest(&prior));
+        directory(&f.policy.registry);
+        for child in ["skills", "proposals"] {
+            directory(&f.policy.registry.join(child));
+        }
+        let at = "2026-01-01T00:00:00Z";
+        let reviewer = &f.policy.reviewer;
+        let json = json!({"format":1,"store_id":"store-0123456789ab","created_at":at,
+            "policy":{"reviewers":[reviewer],"allow_self_review":false,"allow_agent_review":false}});
+        file(
+            &f.policy.registry.join("store.json"),
+            &serde_json::to_vec(&json).unwrap(),
+            0o600,
+        );
+        let mut event = json!({"seq":0,"action":"store.init","subject":"store","actor_kind":"human",
+            "authenticated":false,"at":at,"prev":"0".repeat(64),"details":{"reviewers":[reviewer]}});
+        event["hash"] = json!(digest(&serde_json::to_vec(&event).unwrap()));
+        let audit = format!("{}\n", event);
+        file(
+            &f.policy.registry.join("audit.jsonl"),
+            audit.as_bytes(),
+            0o600,
+        );
+        file(&f.policy.registry.join(".lock"), b"", 0o600);
+        file(
+            &f.policy.registry.join("skills/local-state"),
+            b"retain me",
+            0o600,
+        );
+        let layout = f.layout();
+        fs::create_dir_all(parent(&layout.unit)).unwrap();
+        file(&layout.unit, &layout.unit_bytes(), 0o600);
+        f
+    }
+
+    #[test]
+    fn upgrade_verifies_pinned_bytes_and_preserves_registry_and_inactive_unit() {
+        let f = upgrade_fixture();
+        let layout = f.layout();
+        let call =
+            |op| dispatch_with_service_check("local-machine", &layout, op, |_| true).unwrap();
+        let preview = call(Operation::Preview);
+        assert_eq!(preview.outcome, Outcome::Ready);
+        assert_eq!(
+            preview.replaces_sha256.as_ref(),
+            f.policy.replaces_sha256.as_ref()
+        );
+        assert_eq!(fs::read_dir(&f.policy.state).unwrap().count(), 0);
+        let revision = preview.revision.unwrap();
+        let ticket = Uuid::new_v4();
+        let done = call(Operation::Confirm { revision, ticket });
+        assert_eq!(done.outcome, Outcome::Verified);
+        assert_eq!(
+            call(Operation::Readback { ticket }).outcome,
+            Outcome::Verified
+        );
+        assert_eq!(
+            fs::read(&f.policy.executable).unwrap(),
+            fs::read(&f.policy.artifact).unwrap()
+        );
+        let backup = f.policy.state.join(BACKUP);
+        assert_eq!(
+            fs::read(&backup).unwrap(),
+            fs::read("/usr/bin/true").unwrap()
+        );
+        assert_eq!(fs::metadata(&backup).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&layout.unit).unwrap(), layout.unit_bytes());
+        assert_eq!(
+            fs::read(f.policy.registry.join("skills/local-state")).unwrap(),
+            b"retain me"
+        );
+        fs::remove_file(backup).unwrap();
+        assert_eq!(
+            call(Operation::Readback { ticket }).outcome,
+            Outcome::Conflict
+        );
+    }
+
+    #[test]
+    fn upgrade_requires_locally_stopped_service_and_rechecks_before_replacement() {
+        use std::cell::Cell;
+        let f = upgrade_fixture();
+        let layout = f.layout();
+        let run = |op, stopped| {
+            dispatch_with_service_check("local-machine", &layout, op, |_| stopped).unwrap()
+        };
+        assert_eq!(run(Operation::Preview, false).outcome, Outcome::Conflict);
+        let revision = run(Operation::Preview, true).revision.unwrap();
+        let ticket = Uuid::new_v4();
+        let checks = Cell::new(0);
+        let result = dispatch_with_service_check(
+            "local-machine",
+            &layout,
+            Operation::Confirm { revision, ticket },
+            |_| {
+                checks.set(checks.get() + 1);
+                checks.get() == 1
+            },
+        )
+        .unwrap();
+        assert_eq!(checks.get(), 2);
+        assert_eq!(result.outcome, Outcome::Unknown);
+        assert_eq!(
+            fs::read(&f.policy.executable).unwrap(),
+            fs::read("/usr/bin/true").unwrap()
+        );
+        assert_eq!(
+            run(Operation::Readback { ticket }, true).outcome,
+            Outcome::Unknown
+        );
+    }
+
+    #[test]
+    fn stopped_user_unit_requires_exact_complete_observation() {
+        let unit = Path::new("/owner/.config/systemd/user").join(UNIT);
+        let observation = format!(
+            "Id={UNIT}\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=0\nFragmentPath={}\nDropInPaths=\nNeedDaemonReload=no\n",
+            unit.display()
+        );
+        assert!(stopped_unit(&observation, &unit));
+        for (a, b) in [
+            ("inactive", "active"),
+            ("Job=0", "Job=11"),
+            ("MainPID=0", "MainPID=123"),
+            ("NeedDaemonReload=no", "NeedDaemonReload=yes"),
+            ("DropInPaths=", "DropInPaths=/usr/override.conf"),
+        ] {
+            assert!(!stopped_unit(&observation.replace(a, b), &unit));
+        }
+        assert!(!stopped_unit(&observation, &unit.with_extension("other")));
     }
 
     #[test]

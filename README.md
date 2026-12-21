@@ -19,7 +19,7 @@ Each machine decides what you can see and control. Your agents keep running with
 (installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" && bash -s < "$installer")
 ```
 
-Open the printed address and use the key from the private file it points to. [First sign-in](docs/service.md#first-sign-in) · [System requirements](docs/service.md#first-install)
+Open the printed address for first sign-in. Newer builds let you set up an owner account in the browser or terminal; released key-only builds use the private key file. [First sign-in](docs/service.md#first-sign-in) · [System requirements](docs/service.md#first-install)
 
 **Homebrew** installs the CLI without starting a service:
 

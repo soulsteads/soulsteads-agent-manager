@@ -172,3 +172,151 @@ fn docker_refuses_a_policy_writable_by_other_accounts() {
         "policy_unavailable"
     );
 }
+
+#[test]
+fn harness_and_forge_use_existing_inventory_without_implicit_controls() {
+    let request = json!({"op":"inventory","node":"east"});
+    for kind in ["harness", "forge"] {
+        let policy = format!(
+            "id='east'\n[[resource]]\nid='entry'\nkind='{kind}'\npath='/not-a-test-product-installation'\n"
+        );
+        let reply = node(&policy, request.clone()).unwrap();
+        let item = &reply["resources"][0];
+        assert_eq!(item["kind"], kind);
+        assert_eq!(item["presence"], "missing");
+        assert_eq!(item["actions"], json!([]));
+        assert!(node(&format!("{policy}control=true\n"), request.clone()).is_none());
+        assert!(node(&format!("{policy}cli='/usr/bin/true'\n"), request.clone()).is_none());
+    }
+}
+
+#[test]
+fn messaging_health_distinguishes_a_real_response_from_an_open_port() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::{Ipv4Addr, TcpListener},
+        thread,
+        time::Duration,
+    };
+
+    for (status, content_type, body, expected) in [
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"ok","connector":"web","clients":0}"#.to_owned(),
+            true,
+        ),
+        (
+            "200 OK",
+            "text/html",
+            "<h1>Still starting</h1>".to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"ok","connector":"other","clients":0}"#.to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"ok","connector":"web"}"#.to_owned(),
+            false,
+        ),
+        (
+            "503 Service Unavailable",
+            "application/json",
+            r#"{"status":"ok","connector":"web","clients":0}"#.to_owned(),
+            false,
+        ),
+        (
+            "302 Found",
+            "application/json",
+            r#"{"status":"ok","connector":"web","clients":0}"#.to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            format!(
+                "{}{}",
+                r#"{"status":"ok","connector":"web","clients":0}"#,
+                " ".repeat(4096)
+            ),
+            false,
+        ),
+        ("stall", "", String::new(), false),
+    ] {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut lines = BufReader::new(&mut client).lines();
+            assert_eq!(lines.next().unwrap().unwrap(), "GET /health HTTP/1.1");
+            let headers: Vec<_> = lines
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            assert_eq!(
+                headers,
+                [
+                    format!("host: 127.0.0.1:{port}"),
+                    "connection: close".to_owned()
+                ]
+            );
+            if status == "stall" {
+                thread::sleep(Duration::from_millis(800));
+                return;
+            }
+            let _ = write!(
+                client,
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nLocation: /wrong\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let reply = node(
+            &format!("id='east'\n[[resource]]\nid='chat'\nkind='messaging'\nport={port}\nmessaging_web_health=true\n"),
+            json!({"op":"inventory","node":"east"}),
+        ).unwrap();
+        server.join().unwrap();
+        let item = &reply["resources"][0];
+        assert_eq!(item["listening"], true);
+        assert_eq!(
+            item["messaging_web_responded"], expected,
+            "{status} {content_type}"
+        );
+        assert_eq!(item["actions"], json!([]));
+    }
+}
+
+#[test]
+fn messaging_health_is_opt_in_and_only_valid_for_messaging_with_a_port() {
+    let request = json!({"op":"inventory","node":"east"});
+    let root = "id='east'\n[[resource]]\nid='chat'\n";
+    let disabled = node(
+        &format!("{root}kind='messaging'\npath='/unused'\n"),
+        request.clone(),
+    )
+    .unwrap();
+    assert!(
+        disabled["resources"][0]
+            .get("messaging_web_responded")
+            .is_none()
+    );
+    for fields in [
+        "kind='messaging'\npath='/unused'\n",
+        "kind='router'\nport=43210\n",
+    ] {
+        assert!(
+            node(
+                &format!("{root}{fields}messaging_web_health=true\n"),
+                request.clone()
+            )
+            .is_none()
+        );
+    }
+}

@@ -7,13 +7,19 @@
     messaging: "Messaging",
     router: "Model Router",
     gateway: "Gateway",
+    harness: "Agent Harness",
+    forge: "Agent Forge",
     workboard: "Workboard",
     skillstore: "Skillstore",
+    acp: "ACP",
+    computer: "Agent Computer",
+    "chat-connector": "Chat Connector",
+    "skillstore-rust": "Skillstore Rust beta",
     hermes: "Hermes",
     openclaw: "OpenClaw",
   };
   const navSections = {
-    "Inventory": ["Overview", "Agents", "Machines", "Storage", "Containers", "Services", "Applications"],
+    "Inventory": ["Overview", "Agents", "Machines", "Storage", "Containers", "Services", "Software", "Applications"],
     "Runtimes": ["Hermes", "OpenClaw"],
     "Operations": ["Activity", "Vault", "Setup"],
   };
@@ -28,6 +34,7 @@
     unit: "Unit findings",
     path: "Path findings",
     tcp: "TCP findings",
+    messagingWeb: "Messaging web findings",
   };
   const filters = ["query", "group", "machine", "product", "finding", "serviceState", "outcome"];
   const pageSize = 36;
@@ -110,7 +117,7 @@
       try {
         return await api(route, body);
       } catch (error) {
-        if (session === current && error.message === "401") logout("Access key not accepted.");
+        if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         throw error;
       }
     },
@@ -139,7 +146,7 @@
     try {
       return await api(route, body);
     } catch (error) {
-      if (session === current && error.message === "401") logout("Access key not accepted.");
+      if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       throw error;
     }
   }, () => {
@@ -156,7 +163,7 @@
       try {
         return await api(route, body);
       } catch (error) {
-        if (session === current && error.message === "401") logout("Access key not accepted.");
+        if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         throw error;
       }
     },
@@ -211,10 +218,12 @@
     button.prepend(icon);
     return button;
   }
-  function select(id, label, items) {
+  function select(id, label, items, retainSelection = false) {
     const e = $(id),
       prev = e.value;
     const options = [["", label], ...items];
+    if (retainSelection && prev && !items.some(([value]) => value === prev))
+      options.push([prev, prev + " · Unavailable"]);
     if (e.options.length === options.length && options.every(([value, text], i) =>
       e.options[i].value === value && e.options[i].text === text,
     )) return;
@@ -351,7 +360,11 @@
   }
   function logout(message = "") {
     closeBackup();
-    lockVaultSession(key, activeVaultSession());
+    const locked = lockVaultSession(key, activeVaultSession());
+    if (key.startsWith("owner.")) {
+      const bearer = key;
+      void Promise.resolve(locked).finally(() => ownerRequest("logout", {}, bearer).catch(() => {}));
+    }
     setVaultSession("");
     vault?.clear();
     $("view-vault").hidden = true;
@@ -359,6 +372,7 @@
     key = "";
     busy = false;
     intent = null;
+    closeServiceRecovery();
     inspectedAgent = null;
     inspectedMachine = null;
     policyDraft = null;
@@ -382,6 +396,7 @@
     expand("menu", false);
     expand("filterToggle", false);
     $("hermesDiscovery").hidden = true;
+    resetHermesInstall();
     $("confirm").close();
     $("workspace").close();
     $("frame").replaceChildren();
@@ -406,9 +421,9 @@
     $("problem").classList.toggle("error", Boolean(message));
     if (message === "Access key not accepted.") $("key").setAttribute("aria-invalid", "true");
     else $("key").removeAttribute("aria-invalid");
-    $("key").focus();
+    ($("username-field").hidden ? $("key") : $("owner-username")).focus();
     $("refresh").disabled = false;
-    $("signin").querySelector("button").disabled = false;
+    $("signin-submit").disabled = false;
   }
   async function api(path, body) {
     const token = activeVaultSession();
@@ -466,7 +481,7 @@
   }
   function lockVaultSession(bearer, token) {
     if (!bearer || !token) return;
-    void fetch("/api/vault", {
+    return fetch("/api/vault", {
       method: "POST", cache: "no-store", redirect: "error", credentials: "omit", keepalive: true,
       headers: {
         Authorization: `Bearer ${bearer}`, "Content-Type": "application/json",
@@ -513,7 +528,7 @@
       return data;
     } catch (error) {
       if (current !== session || page !== vaultPage) throw error;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       if (error.message === "423" && original === vaultSession) setVaultSession("");
       if (original && original === activeVaultSession()) {
         if (error.providerRevoked && error.affectedMachines.length) {
@@ -536,7 +551,7 @@
     if (revokedMachines.length) {
       const affected = new Set(revokedMachines);
       fleet = fleet.map(machine => machine.vault_ssh && affected.has(machine.id)
-        ? {...machine, online: false, resources: []} : machine);
+        ? {...machine, online: false, vault_ssh_status: "unavailable", resources: []} : machine);
       updateBindingObservations();
       publishRefresh("");
     }
@@ -547,7 +562,7 @@
       publishRefresh("");
     } catch (error) {
       if (session !== current || token !== vaultSession || request !== fleetRead) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else if (!revokedMachines.length) {
         absorbSource("fleet", null, started);
         publishRefresh("");
@@ -557,7 +572,7 @@
   function lock(value) {
     busy = value;
     $("refresh").disabled = value;
-    $("signin").querySelector("button").disabled = value;
+    $("signin-submit").disabled = value;
     for (const e of document.querySelectorAll(".action")) e.disabled = value;
   }
   async function refresh(message = "") {
@@ -566,6 +581,7 @@
     const vaultToken = activeVaultSession();
     const request = ++fleetRead;
     const started = Date.now();
+    let refreshedFleet = null;
     const endpoints = Object.keys(sources);
     for (const name of endpoints) loading.add(name);
     lock(true);
@@ -581,13 +597,14 @@
         if (session !== current || (name === "fleet" && (vaultSession !== vaultToken || request !== fleetRead))) return;
         entering = $("shell").hidden;
         absorbSource(name, data, started);
+        if (name === "fleet") refreshedFleet = data;
         $("login").hidden = true;
         $("shell").hidden = false;
         $("problem").textContent = "";
       } catch (error) {
         if (session !== current || (name === "fleet" && (vaultSession !== vaultToken || request !== fleetRead))) return;
         if (error.message === "401") {
-          logout("Access key not accepted.");
+          logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
           return;
         }
         absorbSource(name, null, started);
@@ -606,6 +623,7 @@
       return;
     }
     lock(false);
+    return request === fleetRead && vaultToken === activeVaultSession() ? refreshedFleet : null;
   }
   function absorbSource(name, data, started) {
     available[name] = !!data;
@@ -627,9 +645,9 @@
     const machineIds = new Set([
       ...fleet.map((m) => m.id), ...apps.map((a) => a.node), ...receipts.map((r) => r.node),
     ]);
-    select("machine", "All machines", sorted(machineIds).map((id) => [id, id]));
+    select("machine", "All machines", sorted(machineIds).map((id) => [id, id]), tab === "Software");
     const groups = new Set(fleet.map((m) => m.group).filter(Boolean));
-    select("group", "All groups", sorted(groups).map((id) => [id, id]));
+    select("group", "All groups", sorted(groups).map((id) => [id, id]), tab === "Software");
     $("time").textContent = loading.has("fleet") ? "Updating inventory…" : formatReadTime();
     const missing = Object.entries(sources)
       .filter(([name]) => !loading.has(name) && !available[name])
@@ -788,11 +806,71 @@
       section.replaceChildren(...serviceImpact(m, unit, data.labels).childNodes);
     }).catch((error) => {
       if (!current()) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else waiting.textContent = "Profile names unavailable. Review the exact registered IDs above.";
     }).finally(() => {
       if (current()) $("go").disabled = false;
     });
+  }
+  function registeredServiceImpact(m, unit) {
+    const ids = [...new Set(unit.agents)];
+    const section = box("profile-impact", el("strong", "Registered agent links on this machine"));
+    if (!ids.length) {
+      section.append(text("No agent links are registered. This does not mean the service is unused."));
+      return section;
+    }
+    const list = el("ul");
+    for (const id of ids) {
+      const resources = m.resources.filter((r) =>
+        r !== unit && ["home", "hermes", "openclaw"].includes(r.kind) &&
+        r.presence !== "unconfigured" && agentIds(r).includes(id));
+      const names = resources.slice(0, 4).map((r) => r.id).join(", ");
+      const extra = resources.length > 4 ? ` and ${resources.length - 4} more` : "";
+      list.append(el("li", `${id} · ${names ? names + extra : "No registered profile in inventory"}`));
+    }
+    section.append(list);
+    return section;
+  }
+  function closeServiceRecovery() {
+    $("serviceRecovery").hidden = true;
+    $("serviceRecoveryDetails").replaceChildren();
+  }
+  $("dismissRecovery").onclick = () => {
+    closeServiceRecovery();
+    focusContent();
+  };
+  function showServiceRecovery(i, prior, outcome, snapshot) {
+    const machine = snapshot?.find((m) => m.id === i.node && m.online);
+    const r = machine?.resources.find((r) => r.id === i.id && r.unit === prior.unit && r.kind === prior.kind);
+    const matchesNewRun = !!r && serviceState(r) === "Running" &&
+      r.service.invocation !== prior.invocation;
+    const unitVerified = outcome === "verified" && matchesNewRun;
+    const unitResult = outcome !== "verified"
+      ? "Restart was not verified. Inspect the service and its Activity receipt before retrying."
+      : !r
+        ? "Systemd verified the restart, but fresh inventory for this exact service is unavailable."
+        : unitVerified
+          ? "Systemd verified the restart; fresh inventory reports a running service."
+          : "Systemd verified the restart, but fresh inventory no longer confirms a new running service.";
+    const checks = el("ul");
+    checks.append(el("li", unitResult));
+    if (prior.kind === "messaging") {
+      let web = "Messaging web: Not checked against a confirmed running service.";
+      if (unitVerified) {
+        web = r.messaging_web_responded === true ? "Messaging web: Endpoint responded."
+          : r.messaging_web_responded === false ? "Messaging web: No matching response yet."
+          : "Messaging web: No web health check configured.";
+      }
+      checks.append(el("li", web));
+    }
+    checks.append(el("li", "Agent and job recovery: Not verified. Check the original session or run a private test in the owning app."));
+    const details = $("serviceRecoveryDetails");
+    details.replaceChildren(
+      text(`${i.node} / ${i.id} · ${prior.unit}. This is a snapshot from immediately after the restart attempt.`),
+      checks,
+      nativeLinks(i.node, i.id, null, "Open the owning application"),
+    );
+    $("serviceRecovery").hidden = false;
   }
   function confirm(m, r, action) {
     if (busy || intent) return;
@@ -807,6 +885,7 @@
       id: r.id,
       revision: r.revision,
       action,
+      prior: {unit: r.unit, kind: r.kind, invocation: r.service?.invocation},
     };
     $("question").textContent = cap(action) + " " + m.id + " / " + r.id + "?";
     $("impact").textContent =
@@ -819,14 +898,18 @@
       const impact = serviceImpact(m, r);
       $("impactApps").append(impact);
       refreshImpactNames(m, r, impact);
+    } else if (action !== "check" && r.unit) {
+      $("impactApps").append(registeredServiceImpact(m, r));
     }
     if (action !== "check")
       $("impactApps").append(
         text("Inventory cannot establish active jobs or every affected user."),
         nativeLinks(m.id, r.id, r, "Current application bindings"),
       );
+    if (action === "restart")
+      $("impactApps").append(text("After restart, Manager checks the service again. Verify the original agent session separately."));
     // Keep the action below the complete impact list, including on narrow screens.
-    if (r.kind === "hermes" && r.unit && action !== "check")
+    if (r.unit && action !== "check")
       $("go").setAttribute("aria-describedby", "impactApps");
     else $("go").removeAttribute("aria-describedby");
     $("go").textContent = "Confirm " + action;
@@ -835,20 +918,24 @@
   }
   $("go").onclick = async () => {
     if (!intent || busy || $("go").disabled) return;
-    const i = intent;
+    const {prior, ...i} = intent;
     intent = null;
     $("confirm").close();
+    const actionView = location.href;
+    const actionFocus = document.activeElement;
     if (Date.now() - readAt > 60000) {
       $("notice").textContent = "Observation expired. Refresh first.";
       return;
     }
     const current = session;
     lock(true);
-    let message;
+    closeServiceRecovery();
+    let message, outcome;
     const target = `${i.node} / ${i.id} · ${i.action}`;
     $("notice").textContent = target + " in progress…";
     try {
       const result = await api("act", i);
+      outcome = result.outcome;
       message =
         target +
         ": " +
@@ -869,7 +956,12 @@
     }
     if (session !== current) return;
     lock(false);
-    await refresh(message);
+    const snapshot = await refresh(message);
+    if (session !== current || i.action !== "restart") return;
+    showServiceRecovery(i, prior, outcome, snapshot);
+    if (location.href === actionView &&
+        (document.activeElement === document.body || document.activeElement === actionFocus))
+      focusContent("serviceRecoveryTitle");
   };
   function cancelConfirmation() {
     intent = null;
@@ -935,6 +1027,11 @@
           r.listening ? "good" : "warn",
         ),
       );
+    if (typeof r.messaging_web_responded === "boolean")
+      chips.push(
+        badge(r.messaging_web_responded ? "Messaging web responding" : "Messaging web not responding",
+          r.messaging_web_responded ? "good" : "warn"),
+      );
     return chips;
   }
   function resourceFindings(r) {
@@ -942,6 +1039,7 @@
     if (r.unit && serviceState(r) !== "Running") result.push("unit");
     if (["missing", "unavailable"].includes(r.presence)) result.push("path");
     if (r.listening === false) result.push("tcp");
+    if (r.messaging_web_responded === false) result.push("messagingWeb");
     return result;
   }
   function paginate(items, draw, empty) {
@@ -1049,7 +1147,7 @@
       if (inspectedHermes === request && data.node === m.id) request.data = data;
     }).catch((error) => {
       if (inspectedHermes === request && error.message === "401")
-        logout("Access key not accepted.");
+        logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
     }).finally(() => {
       if (inspectedHermes === request && tab === "Machines" &&
           inspectedMachine?.id === m.id && !intent && request.data) {
@@ -1188,7 +1286,7 @@
     const details = el("div");
     const controls = box("row");
     const title = el("h2", "Install Skillstore");
-    out.append(title, text("Choose a machine whose owner approved an exact native artifact. Review installation before confirming."),
+    out.append(title, text("Choose a machine whose owner approved exact native artifacts. Review the operation before confirming."),
       labelField(selectMachine, "Skillstore machine"), status, details, controls);
     let generation = 0;
     let choices = "";
@@ -1217,7 +1315,7 @@
       const [latest] = await Promise.allSettled([api(base + "/latest")]);
       if (!current()) return;
       if ([action, latest].some((result) => result.reason?.message === "401")) {
-        logout("Access key not accepted.");
+        logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         return;
       }
       const result = action.value;
@@ -1235,6 +1333,12 @@
         const artifact = el("p");
         artifact.append(el("strong", "Pinned artifact SHA-256 "), el("code", result.artifact_sha256));
         details.append(artifact);
+        if (result.replaces_sha256) {
+          const previous = el("p");
+          previous.append(el("strong", "Replace current SHA-256 "), el("code", result.replaces_sha256));
+          details.append(previous, text("Upgrade preserves the registry and unit. The previous executable bytes are kept privately. The user service must be stopped; Manager does not restart it."));
+          if (result.outcome === "verified") status.textContent = "Upgrade verified. Service remains stopped.";
+        }
         const facts = el("ul");
         for (const [label, verified] of [
           ["Pinned executable", result.executable_verified],
@@ -1256,11 +1360,14 @@
       if (result && latest.status === "fulfilled" &&
           !["unknown", "pending"].includes(receipt?.outcome) && result.outcome === "ready") {
         if (command === "preview" && /^[a-f0-9]{64}$/.test(result.revision || "")) {
-          details.append(text("Confirm creation of the pinned executable, private registry and inactive user service definition on " + node + "."));
-          controls.append(btn("Confirm installation", () => {
+          const upgrading = Boolean(result.replaces_sha256);
+          details.append(text(upgrading
+            ? "Confirm replacing only the pinned Skillstore executable on " + node + "."
+            : "Confirm creation of the pinned executable, private registry and inactive user service definition on " + node + "."));
+          controls.append(btn(upgrading ? "Confirm upgrade" : "Confirm installation", () => {
             if (current()) operation("confirm", "", { revision: result.revision, ticket: crypto.randomUUID() });
           }, "primary"));
-        } else controls.append(btn("Preview installation", () => operation("preview", "/preview")));
+        } else controls.append(btn(result.replaces_sha256 ? "Preview upgrade" : "Preview installation", () => operation("preview", "/preview")));
       }
       if (result?.unit_present)
         details.append(text("If the user service is newly installed, reload the owner’s user service configuration locally and refresh here. Manager does not reload or enable user services."));
@@ -1277,13 +1384,13 @@
     function refreshMachines(node = selectMachine.value, ticket = "") {
       const machine = fleet.find((entry) => entry.id === node);
       const options = sorted(fleet.map((entry) => entry.id)).map((id) => {
-        const { transport } = fleet.find((entry) => entry.id === id);
-        return [id, transport];
+        const { transport, vault_ssh } = fleet.find((entry) => entry.id === id);
+        return [id, transport, Boolean(vault_ssh)];
       });
       const nextChoices = JSON.stringify(options);
       if (choices !== nextChoices) {
         selectMachine.replaceChildren(new Option("Choose a registered machine", ""), ...options.map(
-          ([id, transport]) => new Option(id + (transport === "ssh" ? " · SSH" : " · Local"), id)));
+          ([id, transport, vaultSSH]) => new Option(id + (vaultSSH ? " · Vault SSH" : transport === "ssh" ? " · SSH" : " · Local"), id)));
         choices = nextChoices;
         selectMachine.value = machine ? node : "";
       }
@@ -1401,7 +1508,7 @@
       const data = await api(`hermes/${encodeURIComponent(node)}`);
       return current === session && data.node === node && Array.isArray(data.roots);
     } catch (error) {
-      if (current === session && error.message === "401") logout("Access key not accepted.");
+      if (current === session && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       return false;
     }
   }
@@ -1413,7 +1520,7 @@
       if (discovery === request) request.data = data;
     }).catch((error) => {
       if (discovery !== request) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else request.unavailable = true;
     }).finally(() => {
       if (discovery === request && tab === "Hermes" && $("machine").value === node) {
@@ -1511,6 +1618,72 @@
             badge(status, entry.registered.length ? "good" : "")),
           text(`${node} / ${root.value} / ${entry.id}`),
         );
+        if (entry.registered.length === 1 && machine) {
+          const rootId = root.value;
+          const route = "hermes-skillstore-plugin/" +
+            [node, rootId, entry.id].map(encodeURIComponent).join("/");
+          const current = session;
+          const pane = el("div");
+          const status = el("p");
+          status.setAttribute("aria-live", "polite");
+          const buttons = box("row");
+          const stillSelected = () => current === session && pane.isConnected &&
+            tab === "Hermes" && $("machine").value === node &&
+            root.value === rootId && profile.value === entry.id;
+          const report = ({ outcome, version, review }) => {
+            if (!stillSelected()) return;
+            buttons.replaceChildren();
+            if (outcome === "ready" && review) {
+              status.textContent = `Ready to install Skillstore ${version} in ${node} / ${rootId} / ${entry.id}. It will remain disabled. No settings, skills, or registry data will change.`;
+              const confirm = btn("Install disabled plugin", async () => {
+                if (!stillSelected() || confirm.disabled) return;
+                for (const button of buttons.querySelectorAll("button")) button.disabled = true;
+                status.textContent = "Installing the verified release files…";
+                try {
+                  const answer = await api(route, { review });
+                  report(answer);
+                } catch (error) {
+                  if (!stillSelected()) return;
+                  buttons.replaceChildren();
+                  if (error.message === "401") logout("Access key not accepted.");
+                  else status.textContent = "Installation was not verified. Review the current state before trying again.";
+                }
+              });
+              buttons.append(confirm, btn("Cancel plugin install", () => {
+                buttons.replaceChildren();
+                status.textContent = "Cancelled. No changes made.";
+              }));
+            } else if (outcome === "installed" || outcome === "present") {
+              status.textContent = outcome === "installed"
+                ? `Skillstore ${version} was installed and is disabled. Configure and enable it separately in Hermes when ready.`
+                : `The verified Skillstore ${version} files are already present and disabled. No changes made.`;
+            } else if (outcome === "changed") {
+              status.textContent = "The profile or approval changed. Review it again before installing.";
+            } else {
+              status.textContent = "Plugin installation could not be verified. Check the owner’s grant, staged release files, and selected profile before retrying.";
+            }
+          };
+          const setup = el("a", "Prepare the owner’s Skillstore plugin grant");
+          setup.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/hermes-skillstore-plugin.md";
+          setup.target = "_blank";
+          setup.rel = "noopener noreferrer";
+          let previewing = false;
+          const opener = btn("Review Skillstore plugin install", async () => {
+            if (previewing || buttons.querySelector("button:disabled")) return;
+            previewing = true;
+            buttons.replaceChildren();
+            status.textContent = "Checking the selected profile and staged files…";
+            try { report(await api(route)); } catch (error) {
+              if (!stillSelected()) return;
+              if (error.message === "401") logout("Access key not accepted.");
+              else status.textContent = "Plugin installation is unavailable on this helper.";
+            } finally {
+              previewing = false;
+            }
+          });
+          pane.append(box("row", opener, setup), status, buttons);
+          review.append(pane);
+        }
         if (backup && machine) {
           const rootId = root.value;
           const backupEntry = el("div");
@@ -1531,7 +1704,7 @@
             }
           }).catch((error) => {
             if (!stillSelected()) return;
-            if (error.message === "401") logout("Access key not accepted.");
+            if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
             else backupEntry.replaceChildren(text("Skillstore backup eligibility is unavailable. Check the approved helper and connection."));
           });
         }
@@ -1575,7 +1748,7 @@
               preview.replaceChildren(snippet);
             } catch (error) {
               if (!isCurrent()) return;
-              if (error.message === "401") logout("Access key not accepted.");
+              if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
               else preview.replaceChildren(el("p",
                 "The policy addition is unavailable. Close and reopen this review to retry, or use manual setup.", "warning"));
             }
@@ -1598,6 +1771,35 @@
     panel.append(box("discovery-workspace", box("discovery-selector", fields, results), review));
     fill();
   }
+  function resetHermesInstall() {
+    const guide = $("hermesInstall");
+    guide.open = false;
+    delete guide.dataset.node;
+    $("hermesInstallTarget").textContent = "Select a machine first.";
+    $("hermesInstallSteps").hidden = true;
+  }
+  function showHermesInstallTarget(node) {
+    const guide = $("hermesInstall");
+    if (guide.dataset.node !== node) {
+      resetHermesInstall();
+      guide.dataset.node = node;
+    }
+    const machine = fleet.find((entry) => entry.id === node);
+    const target = $("hermesInstallTarget");
+    const steps = $("hermesInstallSteps");
+    if (!machine) {
+      target.textContent = node
+        ? `Target: ${node}. Inventory unavailable. Check the host before making changes.`
+        : "Select a machine first.";
+      steps.hidden = true;
+      return;
+    }
+    const connection = machine.vault_ssh ? "Vault-backed SSH" :
+      machine.transport === "ssh" ? "SSH" : "Local";
+    target.textContent = `Target: ${machine.id} · ${connection}. ${machine.online
+      ? "Inventory available." : "Inventory unavailable. Check the host before making changes."}`;
+    steps.hidden = false;
+  }
   function syncDiscovery(node) {
     const panel = $("hermesDiscovery");
     if (tab !== "Hermes") {
@@ -1606,6 +1808,7 @@
     }
     const previous = panel.hidden;
     panel.hidden = false;
+    showHermesInstallTarget(node);
     if (!node) discovery = null;
     if (node && discovery?.node !== node) startDiscovery(node);
     else if (previous || panel.dataset.node !== node) renderDiscovery(node);
@@ -1949,6 +2152,101 @@
     if (restoreFocus) restoreFocus.focus({ preventScroll: true });
     else if (preserveReading && focused) out.focus({ preventScroll: true });
   }
+  function softwareExternal(label, url) {
+    const link = el("a", label);
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+  function softwareVaultStatus(machine) {
+    if (machine.online) return "Connected";
+    switch (machine.vault_ssh_status) {
+      case "locked": return "Unlock Vault";
+      case "unapproved": return "Approve this machine’s key binding in Vault";
+      case "disabled": return "Vault support is disabled in this build";
+      default: return "Unavailable · Check the SSH target and node helper";
+    }
+  }
+  function renderSoftware(out, {group, host, kind, q}) {
+    const machines = fleet.filter((m) => (!group || m.group === group) && (!host || m.id === host));
+    const unknown = machines.filter((m) => !m.online);
+    out.append(text("Find official installs and upgrades, and manage services already registered on your machines. Each product installs and runs independently."));
+    out.append(text("Release versions below are a catalog snapshot, not installed versions. Use Latest release to check for newer packages."));
+    if (!available.fleet)
+      out.append(box("warning", text("Host inventory unavailable. Software links are still available.")));
+    else if (unknown.length)
+      out.append(box("warning", text(`Inventory unavailable on ${unknown.length} selected ${unknown.length === 1 ? "machine" : "machines"}. Their software status is unknown.`)));
+    const vaultHosts = machines.filter((m) => m.vault_ssh);
+    if (vaultHosts.length) {
+      const details = el("details", null, "card software-connections");
+      details.append(el("summary", "Vault-backed SSH hosts"));
+      const connections = el("ul");
+      for (const m of vaultHosts) connections.append(el("li", `${m.id} · ${softwareVaultStatus(m)}`));
+      details.append(connections, btn("Open Vault", () => {
+        navigate("Vault"); focusContent();
+      }, "inspect"));
+      details.open = vaultHosts.some((m) => !m.online);
+      out.append(details);
+    }
+    const cards = softwareCatalog.filter((entry) => (!kind || entry.kind === kind) &&
+      [names[entry.kind], entry.repo, entry.summary].join(" ").toLowerCase().includes(q));
+    const list = box("grid software-catalog");
+    for (const entry of cards) {
+      const url = "https://github.com/soulsteads/" + entry.repo;
+      const title = names[entry.kind];
+      const card = box("card software-card", el("h2", title), text(entry.summary),
+        box("row", badge("Catalog " + entry.tag),
+          entry.prerelease
+            ? softwareExternal("Preview release", url + "/releases/tag/" + entry.tag)
+            : softwareExternal("Latest release", url + "/releases/latest"),
+          softwareExternal("Official install guide", url + "#readme")));
+      const records = machines.filter((m) => m.online).flatMap((m) =>
+        m.resources.filter((r) => r.kind === entry.kind).map((r) => ({m, r})));
+      if (entry.kind === "acp" || entry.kind === "computer" ||
+          entry.kind === "chat-connector" || entry.prerelease) {
+        card.append(text("Release reference only. Follow the product guide to install or manage it."));
+        list.append(card);
+        continue;
+      }
+      card.append(el("h3", "Registered on selected machines"));
+      if (!available.fleet || !machines.some((m) => m.online))
+        card.append(text("No current host observations."));
+      else if (!records.length)
+        card.append(text("No registration reported. This does not mean the product is absent."));
+      else {
+        const rows = el("ul");
+        for (const {m, r} of records.slice(0, 6)) {
+          const facts = r.unit ? serviceState(r) : r.presence === "unconfigured" ? "Registered" : "Path " + r.presence;
+          const button = inspectMachineButton(m.id, r.id);
+          const item = el("li");
+          item.append(box("row software-resource", el("span", `${m.id} / ${r.id} · ${facts}${m.vault_ssh ? " · Vault SSH" : ""}`), button));
+          rows.append(item);
+        }
+        card.append(rows);
+        if (records.length > 6)
+          card.append(btn("See all registrations", () => {
+            navigate("Overview", () => { $("product").value = entry.kind; $("finding").value = ""; $("query").value = ""; });
+            focusContent();
+          }, "inspect"));
+      }
+      if (entry.kind === "skillstore") {
+        const target = host ? machines.find((m) => m.id === host) : null;
+        const openInstall = btn("Open managed Skillstore install", () => {
+          navigate("Setup", () => { setupDefaults = { skillstore: { node: target?.id || "" } }; });
+          focusContent();
+        }, "inspect");
+        openInstall.disabled = host ? !target?.online : !machines.some((m) => m.online);
+        card.append(openInstall);
+        if (openInstall.disabled)
+          card.append(text(host ? "Reconnect the selected machine before reviewing an install." : "Connect a machine before reviewing an install."));
+        card.append(text("Requires a host owner to approve a pinned native Linux artifact."));
+      }
+      list.append(card);
+    }
+    if (cards.length) out.append(list);
+    else out.append(text("No matching Soulsteads products. Clear the search or product filter."));
+  }
   function render(preserveReading = false) {
     if ($("shell").hidden) return;
     for (const b of document.querySelectorAll("nav button"))
@@ -2034,6 +2332,10 @@
         $("view-vault").hidden = false;
         vault?.show();
       }
+      return;
+    }
+    if (tab === "Software") {
+      renderSoftware(out, {group, host, kind, q});
       return;
     }
     if (tab === "Setup") {
@@ -2133,6 +2435,7 @@
             ["unit", "Unit findings", inventory.filter((row) => row.findings.includes("unit")).length],
             ["path", "Path findings", inventory.filter((row) => row.findings.includes("path")).length],
             ["tcp", "TCP findings", inventory.filter((row) => row.findings.includes("tcp")).length],
+            ["messagingWeb", "Messaging web findings", inventory.filter((row) => row.findings.includes("messagingWeb")).length],
           ].map(([value, label, count]) => {
             const b = btn(`${label} · ${number.format(count)}`, () => applyFinding(value));
             b.setAttribute("aria-pressed", String(selectedFinding === value));
@@ -2353,6 +2656,7 @@
     Containers: "M12 3l9 4.5v9L12 21l-9-4.5v-9zM3 7.5l9 4.5 9-4.5M12 12v9M7.5 5.25l9 4.5",
     Services: "M3 12h4l3-7 4 14 3-7h4",
     Applications: "M3 4h18v16H3zM3 8h18M6 6h1",
+    Software: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
     Hermes: "M3 5h7l3 4h8v10H3zM8 14h8",
     OpenClaw: "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
     Activity: "M7 3h13v18H7zM4 6v12M10 8h7M10 12h7M10 16h5",
@@ -2466,12 +2770,114 @@
     $("problem").classList.remove("error");
     $("problem").textContent = "";
   };
-  $("signin").onsubmit = (e) => {
+  let authMode = "loading";
+  const ownerRequest = async (path, body, bearer = "") => {
+    const response = await fetch("/api/owner" + (path ? "/" + path : ""), {
+      method: body ? "POST" : "GET", cache: "no-store", redirect: "error",
+      credentials: "omit", keepalive: path === "logout",
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.status === 204 ? null : response.json();
+  };
+  function showAuth(mode) {
+    authMode = mode;
+    const setup = mode === "required" || mode === "enroll";
+    const account = mode === "account";
+    const withKey = setup || mode === "legacy";
+    $("key-field").hidden = !withKey;
+    $("key").required = withKey;
+    $("key-label").textContent = setup ? "Private setup key" : "Access key";
+    $("username-field").hidden = !(setup || account);
+    $("owner-username").required = setup || account;
+    $("generate-field").hidden = !setup;
+    $("owner-generate").checked = false;
+    $("generated-field").hidden = true;
+    $("generated-password").value = "";
+    $("signin-intro").textContent = setup
+      ? "Create the owner account. Enter the private setup key from this Manager's host."
+      : "Sign in to view your private Agent inventory.";
+    $("signin-submit").textContent = setup ? "Create account" : "Sign in";
+    $("signin-submit").hidden = false;
+    $("signin-submit").disabled = mode === "loading" || mode === "unavailable";
+    $("owner-enroll").hidden = mode !== "legacy";
+    toggleGenerated();
+  }
+  function toggleGenerated() {
+    const setup = authMode === "required" || authMode === "enroll";
+    const needed = authMode === "account" || (setup && !$("owner-generate").checked);
+    const password = $("owner-password");
+    $("password-field").hidden = !needed;
+    password.required = needed;
+    password.autocomplete = setup ? "new-password" : "current-password";
+    password.minLength = setup ? 15 : 0;
+    if (!needed) password.value = "";
+  }
+  $("owner-generate").onchange = toggleGenerated;
+  $("owner-enroll").onclick = () => {
+    showAuth("enroll");
+    $("key").focus();
+  };
+  $("generated-saved").onclick = () => {
+    showAuth("account");
+    $("owner-password").focus();
+  };
+  const authReady = ownerRequest("").then(result => showAuth(result.mode)).catch(() => {
+    showAuth("unavailable");
+    $("problem").textContent = "Could not check the Manager sign-in mode. Reload to try again.";
+  });
+  $("signin").onsubmit = async (e) => {
     e.preventDefault();
     if (busy) return;
-    key = $("key").value.trim();
+    const typedKey = $("key").value.trim();
+    await authReady;
+    if (busy) return;
+    if (authMode === "legacy") {
+      if (!typedKey) return;
+      key = typedKey;
+    } else {
+      const setup = authMode === "required" || authMode === "enroll";
+      if (!setup && authMode !== "account") return;
+      const username = $("owner-username").value.trim();
+      const password = $("owner-password").value;
+      const generate = setup && $("owner-generate").checked;
+      $("key").value = "";
+      $("owner-password").value = "";
+      lock(true);
+      try {
+        const result = await ownerRequest(setup ? "setup" : "login",
+          generate ? { username, generate } : { username, password }, setup ? typedKey : "");
+        if (setup) {
+          showAuth("account");
+          if (result.generated_password) {
+            $("password-field").hidden = true;
+            $("owner-password").required = false;
+            $("generated-field").hidden = false;
+            $("generated-password").value = result.generated_password;
+            $("signin-submit").hidden = true;
+            $("generated-password").select();
+          } else $("owner-password").focus();
+          $("problem").textContent = "Account created. Sign in with your username and password.";
+          return;
+        }
+        key = result.session;
+      } catch (error) {
+        if (error.message === "409") showAuth("account");
+        $("problem").textContent = error.message === "429"
+          ? "Please wait a moment and try again."
+          : setup
+            ? "Account setup did not complete. Check the setup key and use a valid username and a password of at least 15 characters."
+            : "Username or password not accepted.";
+        return;
+      } finally {
+        lock(false);
+      }
+    }
     $("key").value = "";
-    if (!key) return;
     session++;
     restoreRoute(history.state);
     $("problem").classList.remove("error");

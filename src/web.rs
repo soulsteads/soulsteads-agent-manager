@@ -1,8 +1,10 @@
 mod containers;
+mod hermes_skillstore_plugin;
 mod skillstore_backup;
 use crate::{
     disk::{MachineReport, Sample, Store as StorageStore},
     node::Request as NodeRequest,
+    owner,
     skillstore_install::{
         Operation as InstallOperation, Outcome as InstallOutcome, Reply as InstallReply,
     },
@@ -16,7 +18,7 @@ use axum::{
     http::StatusCode as Code,
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::{Value, json};
 use std::{fs, net::Ipv4Addr, os::unix::fs::MetadataExt, path::PathBuf, sync::Arc};
@@ -29,11 +31,15 @@ struct Manager {
     fleet: Fleet,
     host: String,
     auth: String,
+    owner_sessions: std::sync::Mutex<owner::Sessions>,
+    owner_auth_pending: Arc<Semaphore>,
+    owner_auth_last: std::sync::Mutex<Option<std::time::Instant>>,
     readers: Semaphore,
     container_readers: Semaphore,
     discovery_readers: Semaphore,
     install_readers: Arc<Semaphore>,
     backup: skillstore_backup::BackupState,
+    plugin_reviews: hermes_skillstore_plugin::Reviews,
     journal: std::sync::Mutex<crate::journal::Journal>,
     storage: std::sync::Mutex<StorageStore>,
     storage_checks: Semaphore,
@@ -187,7 +193,8 @@ async fn install_confirm(
             .and_then(|reply| {
                 ensure!(
                     reply.outcome != InstallOutcome::Verified
-                        || reply.artifact_sha256 == preview.artifact_sha256,
+                        || (reply.artifact_sha256 == preview.artifact_sha256
+                            && reply.replaces_sha256 == preview.replaces_sha256),
                     "verified installation differs from the reviewed artifact"
                 );
                 Ok(reply)
@@ -210,23 +217,143 @@ async fn install_confirm(
     .map_err(storage_error)?
 }
 type App = Arc<Manager>;
+async fn owner_status(State(app): State<App>) -> Result<Json<Value>, Code> {
+    let setup = owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"mode": setup})))
+}
+
+fn owner_auth_slot(app: &App, throttle: bool) -> Result<tokio::sync::OwnedSemaphorePermit, Code> {
+    let permit = app
+        .owner_auth_pending
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
+    if !throttle {
+        return Ok(permit);
+    }
+    let mut last = app
+        .owner_auth_last
+        .lock()
+        .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500)) {
+        return Err(Code::TOO_MANY_REQUESTS);
+    }
+    *last = Some(std::time::Instant::now());
+    Ok(permit)
+}
+
+async fn owner_setup(
+    State(app): State<App>,
+    headers: axum::http::HeaderMap,
+    Json(credentials): Json<owner::Credentials>,
+) -> Result<Json<Value>, Code> {
+    if !legacy_bearer(&app, &headers) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    if matches!(
+        owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?,
+        owner::Setup::Account
+    ) {
+        return Err(Code::CONFLICT);
+    }
+    let slot = owner_auth_slot(&app, false)?;
+    let root = app.root.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let _keep_slot = slot;
+        owner::setup_account(&root, &credentials)
+    })
+    .await
+    .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    let password = result.map_err(|_| Code::BAD_REQUEST)?;
+    Ok(Json(json!({"generated_password": password})))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerLogin {
+    username: String,
+    password: String,
+}
+
+async fn owner_login(
+    State(app): State<App>,
+    Json(credentials): Json<OwnerLogin>,
+) -> Result<Json<Value>, Code> {
+    let slot = owner_auth_slot(&app, true)?;
+    let root = app.root.clone();
+    let valid = tokio::task::spawn_blocking(move || {
+        let _keep_slot = slot;
+        owner::verify(&root, &credentials.username, &credentials.password)
+    })
+    .await
+    .map_err(|_| Code::SERVICE_UNAVAILABLE)?
+    .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    if !valid {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let token = app
+        .owner_sessions
+        .lock()
+        .map_err(|_| Code::SERVICE_UNAVAILABLE)?
+        .issue();
+    Ok(Json(json!({"session": token})))
+}
+
+async fn owner_logout(State(app): State<App>, headers: axum::http::HeaderMap) -> Code {
+    if let Some(token) = owner_token(&headers)
+        && let Ok(mut sessions) = app.owner_sessions.lock()
+    {
+        sessions.revoke(token);
+    }
+    Code::NO_CONTENT
+}
+
+fn owner_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("authorization")?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|token| token.starts_with(owner::SESSION_PREFIX))
+}
+
+fn legacy_bearer(app: &App, headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .is_some_and(|v| bool::from(app.auth.as_bytes().ct_eq(v.as_bytes())))
+}
+
 async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response {
     let h = req.headers();
     let origin = format!("http://{}", app.host);
     let same_origin = h.get("origin").is_some_and(|v| v == origin.as_str());
-    let protected_write = req.method() == axum::http::Method::POST
-        && (req.uri().path() == "/api/vault"
-            || req.uri().path().starts_with("/api/skillstore-backup/")
-            || req.uri().path().starts_with("/api/containers/"));
+    let path = req.uri().path();
+    let owner_public = matches!(
+        (req.method().as_str(), path),
+        ("GET", "/api/owner") | ("POST", "/api/owner/setup" | "/api/owner/login")
+    );
+    let owner_session = owner_token(h).is_some_and(|token| {
+        app.owner_sessions
+            .lock()
+            .is_ok_and(|sessions| sessions.active(token))
+    });
+    let protected_write = !matches!(req.method().as_str(), "GET" | "HEAD")
+        && (owner_session
+            || path.starts_with("/api/owner/")
+            || path == "/api/vault"
+            || path.starts_with("/api/skillstore-backup/")
+            || path.starts_with("/api/containers/"));
+    // Fetch metadata identifies browser requests without changing the existing
+    // Origin requirement for trusted host-key API callers.
+    let browser = h.contains_key("sec-fetch-site");
+    let legacy_allowed = legacy_bearer(&app, h)
+        && (!browser || matches!(owner::setup(&app.root), Ok(owner::Setup::Legacy)));
     let mut session = None;
     let mut res = if h.get("host").is_none_or(|v| v != app.host.as_str())
         || ((h.contains_key("origin") || protected_write) && !same_origin)
     {
         Code::FORBIDDEN.into_response()
-    } else if req.uri().path().starts_with("/api/")
-        && h.get("authorization")
-            .is_none_or(|v| !bool::from(app.auth.as_bytes().ct_eq(v.as_bytes())))
-    {
+    } else if path.starts_with("/api/") && !(owner_public || owner_session || legacy_allowed) {
         Code::UNAUTHORIZED.into_response()
     } else {
         session = h
@@ -269,14 +396,27 @@ async fn inventory(
                     NodeRequest::Inventory { node: m.id.clone() },
                 )
                 .await;
+            let connection = m.vault_ssh.as_ref().map(|_| match &reply {
+                Ok(_) => "connected",
+                Err(error) => match error.downcast_ref::<SshRefusal>() {
+                    #[cfg(not(feature = "vault"))]
+                    Some(SshRefusal::Disabled) => "disabled",
+                    #[cfg(feature = "vault")]
+                    Some(SshRefusal::Locked) => "locked",
+                    #[cfg(feature = "vault")]
+                    Some(SshRefusal::Unapproved) => "unapproved",
+                    _ => "unavailable",
+                },
+            });
             let mut report = json!({
                 "id":m.id, "group":m.group,
                 "transport":if m.ssh.is_some(){"ssh"}else{"local"},
                 "online":reply.is_ok(),
                 "resources":reply.map(|r|r.resources).unwrap_or_default()
             });
-            if m.vault_ssh.is_some() {
+            if let Some(connection) = connection {
                 report["vault_ssh"] = json!(true);
+                report["vault_ssh_status"] = json!(connection);
             }
             (i, report)
         });
@@ -505,6 +645,7 @@ fn check_origins(fleet: &Fleet, console: &Url) -> Result<()> {
 pub fn check_fleet(root: PathBuf, port: u16) -> Result<()> {
     let (root, _, fleet) = configuration(root)?;
     Vault::check(&root)?;
+    owner::setup(&root)?;
     check_origins(&fleet, &console_url(port))?;
     let mut local = 0;
     let mut resources = 0;
@@ -533,6 +674,7 @@ pub fn check_fleet(root: PathBuf, port: u16) -> Result<()> {
 
 pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     let (root, key, fleet) = configuration(root)?;
+    owner::setup(&root)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let console = console_url(listener.local_addr()?.port());
     check_origins(&fleet, &console)?;
@@ -549,11 +691,15 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         fleet,
         host: host.to_owned(),
         auth: format!("Bearer {key}"),
+        owner_sessions: Default::default(),
+        owner_auth_pending: Arc::new(Semaphore::new(1)),
+        owner_auth_last: Default::default(),
         readers: Semaphore::new(2),
         container_readers: Semaphore::new(2),
         discovery_readers: Semaphore::new(2),
         install_readers: Arc::new(Semaphore::new(2)),
         backup: skillstore_backup::BackupState::new(),
+        plugin_reviews: hermes_skillstore_plugin::Reviews::default(),
     });
     #[cfg(feature = "vault")]
     {
@@ -570,7 +716,14 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     let vault_api = Router::new()
         .route("/api/vault", get(vault_status).post(vault_edit))
         .layer(DefaultBodyLimit::max(100 * 1024));
+    let owner_api = Router::new()
+        .route("/api/owner", get(owner_status))
+        .route("/api/owner/setup", post(owner_setup))
+        .route("/api/owner/login", post(owner_login))
+        .route("/api/owner/logout", post(owner_logout))
+        .layer(DefaultBodyLimit::max(4096));
     let router = Router::new()
+        .merge(owner_api)
         .route(
             "/",
             get(|| async { axum::response::Html(include_str!("../web/index.html")) }),
@@ -581,6 +734,15 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
                 (
                     [("content-type", "text/javascript; charset=utf-8")],
                     include_str!("../web/setup.js"),
+                )
+            }),
+        )
+        .route(
+            "/software.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/software.js"),
                 )
             }),
         )
@@ -715,6 +877,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .merge(vault_api)
         .merge(containers::routes())
         .merge(skillstore_backup::routes())
+        .merge(hermes_skillstore_plugin::routes())
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(app.clone(), gate))
         .with_state(app);

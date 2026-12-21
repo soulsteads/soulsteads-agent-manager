@@ -43,13 +43,22 @@ From the same shell, check the configuration and start the console only if the c
   "$manager" serve manager-state --port 7810
 ```
 
-Open the printed loopback URL and enter the key from the private file. Do not post it to chat. The key is held in page memory, not URL or browser storage. Reload or sign out to clear it. To revoke a key, stop Manager, replace the file and restart.
+Open the printed loopback URL and choose **Create an owner account**, or run
+`"$manager" account-setup "$HOME/manager-state"` from a private terminal.
+Follow [first sign-in](service.md#first-sign-in) to choose or generate a
+password. Older key-only builds use the private key file. For trusted API
+clients, revoke the host key by stopping Manager, replacing the file, and
+restarting. Do not post the key or password to chat.
 
 Do not expose the listener directly; for a remote browser use a private SSH tunnel with the same loopback port at both ends. Only trust apps you operate. Keep all settings and `activity.db` private; restart to load new settings.
 
 Start in **Overview** and select a group or machine. Machine coverage counts include every selected machine. Observed resource counts also follow search and product filters. Choose **Need attention** to see unavailable machines and resources with a unit, path or TCP finding. Each affected resource counts once in that queue. The individual finding counts can overlap. Use **Inspect machine** for an unavailable machine or **Inspect resource** for a reported resource. The results are paginated, including in the runtime, agent and service views.
 
 An unavailable machine has unknown resource and unit states. Inventory, application bindings and Activity can fail independently. Refresh to recheck the affected source. An observation more than one minute old cannot authorize a service action from the console. A reported file describes presence and a TCP result describes connectivity. Verify application readiness in the owning application.
+
+Open **Software** to find the official release and install guide for each released Soulsteads product, filter registered resources by machine or group, and open the existing service controls. The bundled release snapshot is not an installed version or a live upgrade check. Unregistered software is not detected. Manager does not run external install scripts. The Skillstore card opens the existing pinned native Linux install flow; an owner must enroll the target and stage the reviewed artifact first. See [the managed software plan](managed-software.md) for what is still manual.
+
+**Before a restart**, review the registered agent links and current application bindings. These are not a list of active jobs or proof that all users are accounted for. **After a restart**, the console separates the systemd action result, fresh inventory for the exact unit, and the optional Messaging web check. The follow-up is a one-time snapshot, not ongoing monitoring. If the web check did not respond, refresh inventory to check again rather than retrying the restart. Open the owning application to verify the original session or run a private test; Manager does not send a test message.
 
 **Activity** searches and filters the latest 200 receipts by outcome. Older receipts are retained in the database. Each request has a unique ticket. A node accepts one pending request at a time and Manager does not automatically retry it. An **Unknown** receipt has an unresolved effect and may reflect an interrupted Manager process. Open the receipt, inspect the current target and check the owning application before a retry. **Verified** establishes the observed unit state. Resume or verify the exact job through its native application.
 
@@ -70,7 +79,9 @@ The command does not bind a port, create an activity database, run native checks
 
 ### Hermes across machines
 
-Open **Hermes** and select a machine. Manager automatically asks that machine's existing helper to report eligible profiles from approved Hermes roots. A machine with no approved roots shows **Enable discovery on this machine**. You can use **Add profile manually** even when discovery is off.
+Open **Hermes** and select a machine. Use **Install or update Hermes on this machine** for the host-owner checklist, including when the profile has not been enrolled yet. Manager does not run upstream installers, provision runtime dependencies, or dispatch shell commands over the Vault key. See [Hermes installation and rollout](hermes-install.md).
+
+Manager automatically asks that machine's existing helper to report eligible profiles from approved Hermes roots. A machine with no approved roots shows **Enable discovery on this machine**. You can use **Add profile manually** even when discovery is off.
 
 On the machine that owns Hermes, append an approved parent root to the existing helper policy. For an SSH machine, change the policy on the remote machine that the existing pinned SSH alias and forced helper command already reach. Give that account read access only to the roots it should report. A new console can still read ordinary inventory from older helpers. Install a discovery-capable helper before adding the new policy keys. No additional SSH access, gateway control, or profile startup is needed.
 
@@ -193,6 +204,35 @@ After installation, verify the exact user service and check its state independen
 
 For an unconfirmed installation, use **Check installation receipt** with the exact ticket shown in Setup or Activity. Readback does not replay the request and never overwrites existing files. If the owning machine cannot resolve the ticket, inspect its private state before any further changes. Existing or partial conflicting files require owner review.
 
+### Upgrade a managed native Skillstore installation
+
+Upgrade is opt-in per machine. First follow Skillstore's release and backup
+guidance, verify the candidate executable on the owning host, and stop the exact
+registered user service. Manager requires systemd to report the expected unit
+file as loaded, inactive, with no live processes, pending job, or overrides.
+Do not race the upgrade against out-of-band changes to this installation.
+
+Keep the installed executable path, private registry path, and reviewer the
+same. In the existing `[skillstore_install]` policy, set `artifact` and
+`artifact_sha256` to the new approved candidate, add `replaces_sha256` with
+the exact current executable digest, and point `state` to a new, empty
+owner-only directory for this upgrade. Keep the previous receipt directory
+until any earlier ticket has been reconciled. This accepts a compatible
+standalone native executable, not a Python wheel or a multi-file distribution.
+
+In **Setup → Install Skillstore**, choose that machine and select **Preview
+upgrade**. Compare both digests, then confirm. The helper replaces only the
+executable and retains a private non-executable copy of the previous bytes
+(`skillstore-previous-executable`) in the receipt directory. It does not
+start the new binary, rewrite the registry, change the unit, or restart the
+service. After verifying the receipt, start the service separately through
+its existing authorized controls and confirm an authenticated registry read.
+Follow the release's migration and recovery instructions before starting or
+rolling back; Manager's executable replacement is not a registry rollback.
+
+If the request is uncertain, check its receipt instead of retrying. Do not
+delete an unresolved receipt directory or replace the policy to bypass it.
+
 ### Observe filesystem capacity
 
 Open **Storage** to compare the enrolled filesystems by machine or group. The first visit checks unobserved or old readings in scope. **Check storage** refreshes the selected scope. The bar shows used, available to ordinary users, and reserved capacity. Attention starts at 85% used and Critical at 95% of usable space, or when there is no usable capacity. The bar includes reserved capacity. Shared devices enrolled across machines are separate observations. A second enrollment of the same filesystem on one machine is shown as an alias.
@@ -254,6 +294,10 @@ To load the updated machine registrations, wait for pending work to finish befor
 
 For [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging/blob/main/docs/WEB.md), enable the web connector separately. Use its real `/chat` page, not the health endpoint. For a remote loopback listener, forward a dedicated port over a separately authorized connection and configure Messaging’s allowed origins to include the exact **chat page origin**. Never expose unauthenticated chat to the network. The signed-in private workspace is a different application; register it separately in new-tab mode. Keep independent chat installations on different origins to isolate browser storage. Native sign-in, app permissions, browser cookie policy and framing restrictions remain in force.
 
+### Install the native Skillstore plugin in Hermes
+
+Use the [per-profile plugin installation guide](hermes-skillstore-plugin.md) to review and place the verified release files without activating the plugin or modifying Hermes settings.
+
 ## Node helper
 
 Build with `cargo build --release --locked` on Linux or macOS. The helper reads one JSON request from stdin and returns one JSON response. It has no listener. Use a trusted operator account and a private, operator-owned policy, outside agent-writable workspaces. Never give agents write access to the policy, executable, CLI installations or service definitions.
@@ -272,6 +316,7 @@ agents = ["atlas"]
 id = "chat"
 kind = "messaging"
 port = 3420
+# messaging_web_health = true  # only for the local native Messaging web connector
 agents = ["atlas"]
 # Linux only: optionally add a verified systemd user service.
 # unit = "atlas-chat.service"
@@ -284,11 +329,14 @@ printf '%s' '{"op":"inventory","node":"east"}' | "$manager" node manager-state/n
 
 The installer’s `kind = "manager"` resource is a port-only probe. It accepts no profile path, unit, CLI, action grant or agent links. For other kinds, use the options below.
 
+Upgrade Manager and the target helper before registering `kind = "harness"` or `kind = "forge"`. These kinds use the same file, TCP, and opt-in systemd controls as other registered services; they add no native CLI execution.
+
 Declare one to 128 resources. Use unique short IDs (letters, numbers, dots, underscores, dashes; begin with a letter or number). `agents` are optional logical group IDs, not permissions. Set one or more of:
 
 - `path`: absolute Home, Hermes profile or OpenClaw state directory (checks presence of `soulsteads.json`, `config.yaml` or `openclaw.json` respectively); for other kinds, a file or, for Skillstore, a registry directory. Presence is not validation.
 - `unit` (Linux only): exact canonical systemd user service name, not a glob or alias. The name must end in `.service`; before that suffix, use 1–199 ASCII characters, starting with a letter or digit and containing only letters, digits, `.`, `_`, `@` or `-`. Backslash escapes are not accepted. Use one entry per service, including shared gateways. Only set `control = true` to delegate start, stop and restart. A service interruption can kill child processes, disconnect every linked agent or interrupt work. Confirm active sessions locally first. The helper verifies systemd state and a new invocation on start/restart, not application readiness. Only grant control for persistent daemon services expected to reach `active/running`. This is an operator prerequisite: the helper does not check unit type or transience. A misconfigured grant could start a oneshot or interrupt a transient service even if verification later fails.
 - `port`: optional TCP connection probe on the node’s IPv4 loopback. This does not verify protocol, identity or application health.
+- `messaging_web_health = true`: optional for `kind = "messaging"` with a `port`. The helper checks the native Messaging web connector’s fixed IPv4 loopback `GET /health`. No credentials are sent, redirects are not followed, and only a bounded yes/no observation is reported. An open port with a wrong or missing response appears under **Messaging web findings**. Enable this only for a trusted native Messaging web listener on the node (not the public app URL). A match means that endpoint responded, not that it belongs to the enrolled systemd unit or that an agent, external chat connector, or active job has recovered. Refresh after start or restart. Enable this only after the console and the target helper both support it.
 
 `cli` is an optional absolute trusted executable path granting an on-demand, output-free native check for an existing `path`. Use `home` (Soulsteads `verify --no-credential-check`), `hermes` (`config check` with HERMES_HOME), `openclaw` (`config validate` with explicit state and config), `messaging` (`--check-config --config`) or `router` (`--check-config`). Checks run from `/` with HOME and a minimal PATH; configure absolute references. Only use trusted configurations: native commands may initialize local state or load plugins. Passing means CLI exit zero; warnings may remain. `skillstore`, `workboard` and `gateway` use service, file and port observations only. No agent files, credentials or command output are returned.
 
@@ -336,6 +384,8 @@ For the read-only Chromium service test, set `HERMES_UNIT` and `SOULSTEADS_UNIT`
 `tests/install.py` uses an isolated home and substitutes for the OS service managers. It runs the real Manager binary on loopback from both generated service definitions, checks authenticated inventory access and repeat-install refusal, and does not load jobs into your session. By default it uses the debug build above; `MANAGER_BIN` can point to an absolute path for another compatible build. The [CI workflow](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml) runs the native checks on Linux and macOS.
 
 With Playwright available to Node and Chromium installed, set `CHROMIUM`, `MANAGER_BIN`, `MESSAGING_BIN` and `ACP_BIN` to absolute executable paths, then `node tests/browser.cjs`. Use Messaging's `soulsteads-messaging` and `acp-fixture` binaries from the same checkout (`cargo build --locked --no-default-features --bin soulsteads-messaging --bin acp-fixture`). This exercises the real browser chat and WebSocket against a disposable test backend, not a live agent. Run from a private scratch working directory on Linux for browser temporary files.
+
+Run `node tests/restart-follow-up.cjs` with Playwright and the built Manager to check the restart confirmation and follow-up at desktop and mobile widths. Set `MANAGER_BIN` if not using the debug build; optionally set `CHROMIUM_BIN` to a local Chromium. Test responses are simulated; no systemd unit is touched.
 
 ## View or disable a Hermes plugin
 
