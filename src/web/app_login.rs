@@ -28,7 +28,10 @@ pub(super) async fn list(State(app): State<App>) -> Json<Value> {
             .iter()
             .map(|binding| {
                 let mut item = json!(binding);
-                if cfg!(feature = "vault") && binding.router_dashboard_key.is_some() {
+                if cfg!(feature = "vault")
+                    && binding.router_dashboard_key.is_some()
+                    && binding.launch_socket().is_some()
+                {
                     item["vault_login"] = json!(true);
                 }
                 item
@@ -61,6 +64,7 @@ pub(super) async fn issue(
             .ok_or(Code::NOT_FOUND)?;
         let id = integration.router_dashboard_key.ok_or(Code::NOT_FOUND)?;
         let port = integration.router_launch_port().ok_or(Code::NOT_FOUND)?;
+        let socket = integration.launch_socket().ok_or(Code::NOT_FOUND)?;
         let token = session.0.ok_or(Code::LOCKED)?;
         let _permit = app
             .app_launches
@@ -75,9 +79,12 @@ pub(super) async fn issue(
         if !app.vault.session_active(token) {
             return Err(Code::LOCKED);
         }
-        let ticket = tokio::time::timeout(std::time::Duration::from_secs(3), exchange(port, auth))
-            .await
-            .map_err(|_| Code::BAD_GATEWAY)??;
+        let ticket = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            exchange(socket, port, auth),
+        )
+        .await
+        .map_err(|_| Code::BAD_GATEWAY)??;
         if !app.vault.session_active(token) {
             return Err(Code::LOCKED);
         }
@@ -86,15 +93,50 @@ pub(super) async fn issue(
 }
 
 #[cfg(feature = "vault")]
-async fn exchange(port: u16, auth: axum::http::HeaderValue) -> Result<String, Code> {
+async fn connect_issuer(path: &std::path::Path) -> Result<tokio::net::UnixStream, Code> {
+    use std::{
+        fs,
+        os::unix::fs::{FileTypeExt, MetadataExt},
+    };
+    let bad = |_| Code::BAD_GATEWAY;
+    // SAFETY: geteuid takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    let parent = path.parent().ok_or(Code::BAD_GATEWAY)?;
+    // Validate from the root down. After each check, only root or our user
+    // can replace that entry. Same-UID processes are inside the trust boundary.
+    for dir in parent.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        let meta = fs::symlink_metadata(dir).map_err(bad)?;
+        let protected = meta.mode() & 0o022 == 0 || (meta.uid() == 0 && meta.mode() & 0o1000 != 0);
+        if !meta.is_dir()
+            || (meta.uid() != 0 && meta.uid() != uid)
+            || !protected
+            || (dir == parent && (meta.uid() != uid || meta.mode() & 0o077 != 0))
+        {
+            return Err(Code::BAD_GATEWAY);
+        }
+    }
+    let meta = fs::symlink_metadata(path).map_err(bad)?;
+    if !meta.file_type().is_socket() || meta.uid() != uid || meta.mode() & 0o777 != 0o600 {
+        return Err(Code::BAD_GATEWAY);
+    }
+    let stream = tokio::net::UnixStream::connect(path).await.map_err(bad)?;
+    if stream.peer_cred().map_err(bad)?.uid() != uid {
+        return Err(Code::BAD_GATEWAY);
+    }
+    Ok(stream)
+}
+
+#[cfg(feature = "vault")]
+async fn exchange(
+    socket: &std::path::Path,
+    port: u16,
+    auth: axum::http::HeaderValue,
+) -> Result<String, Code> {
     use axum::http::{Request, header};
     use http_body_util::{BodyExt, Empty, Limited};
     use hyper::body::Bytes;
     use hyper_util::rt::TokioIo;
-    let bad = |_| Code::BAD_GATEWAY;
-    let stream = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(bad)?;
+    let stream = connect_issuer(socket).await?;
     let (mut request, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|_| Code::BAD_GATEWAY)?;
@@ -106,8 +148,8 @@ async fn exchange(port: u16, auth: axum::http::HeaderValue) -> Result<String, Co
         }
     }
     let _task = Abort(task);
-    // No DNS, redirects or proxy environment, and only the configured port
-    // can receive a key. Response bodies are never logged or relayed verbatim.
+    // The reusable credential travels only over the admitted Unix connection.
+    // The browser port is a Host binding, never a fallback transport.
     let response = request
         .send_request(
             Request::post("/dashboard/login/manager/issue")

@@ -182,15 +182,17 @@ impl Fleet {
                 "invalid app binding"
             );
             app.endpoint()?;
-            if app.router_dashboard_key.is_some() {
+            if app.router_dashboard_key.is_some() || app.router_dashboard_socket.is_some() {
                 ensure!(
-                    app.router_launch_port().is_some()
+                    app.router_dashboard_key.is_some()
+                        && (app.router_dashboard_socket.is_none() || app.launch_socket().is_some())
+                        && app.router_launch_port().is_some()
                         && !app.embed
                         && fleet.machine.iter().any(|m| m.id == app.node && m.local.is_some())
                         && launch_targets.insert((&app.node, &app.resource))
                         && fleet.app.iter().filter(|other| other.node == app.node
                             && other.resource == app.resource).count() == 1,
-                    "Router key launch needs one non-embedded local app binding to http://127.0.0.1:PORT/dashboard"
+                    "Router key launch needs a Vault key and one non-embedded local dashboard binding; when set, the socket must be an absolute launch.sock path"
                 );
             }
         }
@@ -490,8 +492,20 @@ pub struct Integration {
     pub embed: bool,
     #[serde(default, skip_serializing)]
     pub router_dashboard_key: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing)]
+    pub router_dashboard_socket: Option<PathBuf>,
 }
 impl Integration {
+    pub(crate) fn launch_socket(&self) -> Option<&Path> {
+        let path = self.router_dashboard_socket.as_deref()?;
+        (path.is_absolute()
+            && path.file_name().is_some_and(|name| name == "launch.sock")
+            && !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir)))
+        .then_some(path)
+    }
+
     pub(crate) fn router_launch_port(&self) -> Option<u16> {
         let url = self.endpoint().ok()?;
         (url.scheme() == "http"
@@ -545,6 +559,7 @@ fn only_direct_trusted_destinations() {
             name: "chat".into(),
             embed: true,
             router_dashboard_key: None,
+            router_dashboard_socket: None,
         };
         assert_eq!(app.endpoint().is_ok(), ok);
     }
@@ -569,6 +584,7 @@ fn router_launch_targets_only_the_canonical_local_dashboard() {
             name: "Router".into(),
             embed: false,
             router_dashboard_key: Some(uuid::Uuid::nil()),
+            router_dashboard_socket: None,
         };
         assert_eq!(binding.router_launch_port(), port, "{url}");
     }

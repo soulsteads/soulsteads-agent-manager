@@ -67,14 +67,14 @@ def main():
     access = secrets.token_hex(32)
     passphrase = "synthetic temporary " + secrets.token_hex(8)
     operator = secrets.token_urlsafe(32)
-    with tempfile.TemporaryDirectory(prefix="manager-router-fixture-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mr-") as tmp:
         root = Path(tmp).resolve()
         os.umask(0o077)
         for name in ("manager", "home"):
             (root / name).mkdir()
         manager_root = root / "manager"
         (manager_root / "key").write_text(access + "\n")
-        state = root / "router-state"
+        state = root / "d"
         mock = root / "inference.key"
         mock.write_text(secrets.token_hex(32))
         policy = root / "policy.yaml"
@@ -130,19 +130,45 @@ port={router_port}
                 })["records"][0]["id"]
                 m.terminate()
                 m.wait(timeout=6)
-                fleet.write_text(local + f"""
+                binding = local + f"""
 [[app]]
 node='test-local'
 resource='router'
 name='Model Router'
 url='{router_origin}/dashboard'
 router_dashboard_key='{record}'
-""")
+"""
+                fleet.write_text(binding)
+                m = start_manager()
+                children.append(m)
+                ready(m, manager_port, "/")
+                assert not api("apps", 200)[0].get("vault_login")
+                api("app-login/test-local/router", 404, post=True)
+                m.terminate()
+                m.wait(timeout=6)
+                fleet.write_text(binding + f"router_dashboard_socket='{state / 'launch.sock'}'\n")
                 m = start_manager()
                 children.append(m)
                 ready(m, manager_port, "/")
                 apps = api("apps", 200)
                 assert apps[0]["vault_login"] and record not in json.dumps(apps)
+                assert "launch.sock" not in json.dumps(apps)
+                path = state / "launch.sock"
+                unlocked = api("vault", 200, body={"op":"unlock", "passphrase":passphrase})["session"]
+                path.chmod(0o666)
+                try:
+                    api("app-login/test-local/router", 502, vault=unlocked, post=True)
+                finally:
+                    path.chmod(0o600)
+                moved = path.with_name("held.sock")
+                path.rename(moved)
+                try:
+                    api("app-login/test-local/router", 502, vault=unlocked, post=True)
+                    path.symlink_to(moved.name)
+                    api("app-login/test-local/router", 502, vault=unlocked, post=True)
+                finally:
+                    path.unlink(missing_ok=True)
+                    moved.rename(path)
                 assert "/dashboard" in apps[0]["url"] and operator not in json.dumps(apps)
                 api("app-login/test-local/router", 423, post=True)
                 api("app-login/test-local/other", 404, post=True)

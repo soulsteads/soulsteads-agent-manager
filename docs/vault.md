@@ -25,11 +25,18 @@ resource = "model-router"
 name = "Model Router"
 url = "http://127.0.0.1:4012/dashboard"
 router_dashboard_key = "00000000-0000-0000-0000-000000000000"
+router_dashboard_socket = "/run/user/1000/router-console/launch.sock"
 ```
 
-Replace the IDs and ports with yours, then restart Manager and Router.
-Unlock Vault and click the app's normal **Open** link. Manager uses the key
-server-side and the browser exchanges a short-lived ticket for the normal
+Replace the IDs, ports, and socket path with yours, then restart Manager and
+Router. Use a Router build that creates `launch.sock` inside its dashboard state
+directory. Both services must run as the same trusted OS user, and the socket
+must be in a private directory. Its ancestors must be real directories protected
+from replacement by other users (root-owned sticky directories are allowed).
+If a binding has a key but no socket setting, its link opens for manual sign-in.
+If a configured socket is unavailable or untrusted, Manager does not fall back to TCP.
+Unlock Vault and click the app's normal **Open** link. Manager sends the key only
+through the private socket; the browser exchanges a short-lived ticket for the normal
 Router session. Neither appears in the URL. Use **Open in new tab** from
 the link's context menu for normal manual sign-in. Locking Vault prevents
 new launches; existing Router sessions end when you sign out there.
