@@ -365,11 +365,18 @@ hermes_plugins = { root = "user", profile = "release-notes", disable = true }
 ```
 
 Leave out `disable` for inventory only. The existing service-control grant does
-not grant plugin access. For disabling, configure a trusted Hermes executable
-that supports `hermes plugins disable` for that installation. This action saves
-the setting through Hermes with plugin loading suppressed for the maintenance
-command. Hermes may notify a running gateway; Manager does not restart it.
-Output, environment values, and plugin configuration aren't sent to the browser.
+not grant plugin access. Before enabling changes, have the machine owner
+prepare and verify the native Hermes plugin manager on that machine, including
+its pinned Python runtime and dependencies for the profile's enabled plugins.
+Having a Hermes executable or another Python version installed can be
+insufficient.
+
+Manager calls the trusted Hermes executable with plugin loading suppressed.
+Hermes may still run startup maintenance, provision dependencies, or notify a
+running gateway. Do not assume the operation works offline or is maintenance-free.
+Manager does not restart the gateway and reports success only after checking the
+saved state. Command output, environment values, and plugin configuration are
+not sent to the browser.
 Refresh and check the saved status before retrying an unconfirmed action.
 
 Removal isn't offered yet. Native removal may also clean up plugin configuration,
