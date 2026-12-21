@@ -27,6 +27,14 @@ Start in **Overview** in Agent inventory to see which machines are reporting and
 
 ![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
 
+### Before you restart a shared gateway
+
+Say your support agent stopped replying. Open it in Manager to see which machine runs its gateway and which other registered agents share it. If you have permission to restart that Linux service, check with anyone whose work might be interrupted, then restart it from the console. Manager can confirm the service came back up; send a test message in the chat app to confirm the agent is actually responding.
+
+### When an agent’s setup is spread across machines
+
+If your release-notes agent works from a lab machine but its chat and board run elsewhere, open its inventory entry to see those registered pieces together. A missing configuration or an unreachable machine gives you a place to start without hunting through every host. You can start with one machine in read-only mode and add others when you need them.
+
 <details>
 <summary>See what one agent depends on</summary>
 
