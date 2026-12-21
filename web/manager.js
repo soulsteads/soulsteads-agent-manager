@@ -699,6 +699,46 @@
     a.href = app.url;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
+    if (app.vault_login) {
+      a.title = "Sign in using your unlocked Vault";
+      let launching = false;
+      a.addEventListener("click", async (event) => {
+        // Preserve open-in-new-tab and context-menu access to the normal login.
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (launching) return;
+        const unlock = activeVaultSession();
+        if (!unlock) {
+          $("notice").textContent = "Unlock Vault before opening Model Router, or open the link in a new tab to sign in manually.";
+          return;
+        }
+        launching = true;
+        const current = session;
+        a.setAttribute("aria-busy", "true");
+        try {
+          const path = "app-login/" + encodeURIComponent(app.node) + "/" + encodeURIComponent(app.resource);
+          const { ticket } = await api(path, {});
+          if (current !== session || unlock !== activeVaultSession()) return;
+          const url = new URL(app.url);
+          const response = await fetch(url.origin + "/dashboard/login/manager/redeem", {
+            method: "POST",
+            credentials: "include",
+            cache: "no-store",
+            redirect: "error",
+            referrerPolicy: "no-referrer",
+            body: new URLSearchParams({ ticket }),
+          });
+          if (response.status !== 204) throw new Error("launch rejected");
+          if (current === session && unlock === activeVaultSession()) location.assign(url.href);
+        } catch {
+          if (current === session) $("notice").textContent =
+            "Model Router sign-in did not complete. Check the Vault binding and Router setup, or open in a new tab to sign in manually.";
+        } finally {
+          launching = false;
+          a.removeAttribute("aria-busy");
+        }
+      });
+    }
     return a;
   }
   function bindingKey(app) {
@@ -747,10 +787,8 @@
     else {
       const list = el("ul");
       for (const app of links.slice(0, 8)) {
-        const a = el("a", `${app.name} · ${app.node} / ${app.resource} ↗`);
-        a.href = app.url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
+        const a = externalApplicationLink(app);
+        a.textContent = `${app.name} · ${app.node} / ${app.resource} ↗`;
         list.append(el("li"));
         list.lastChild.append(a);
       }

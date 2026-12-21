@@ -549,6 +549,7 @@ function createManagerVault(section, {api, refreshFleet}) {
     }
     const facts = [];
     if (record.fingerprint) facts.push(note("Key fingerprint", record.fingerprint, true));
+    if (record.kind === "api_secret") facts.push(note("Credential ID", record.id, true));
     if (Number.isFinite(record.updated_ms)) facts.push(note("Updated", displayTime.format(record.updated_ms)));
     if (record.source) {
       const provider = snapshot.providers?.find(item => item.id === record.source.provider);

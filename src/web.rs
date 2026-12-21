@@ -1,3 +1,4 @@
+mod app_login;
 mod containers;
 mod hermes_skillstore_plugin;
 mod skillstore_backup;
@@ -31,6 +32,9 @@ struct Manager {
     fleet: Fleet,
     host: String,
     auth: String,
+    csp: axum::http::HeaderValue,
+    #[cfg(feature = "vault")]
+    app_launches: Semaphore,
     owner_sessions: std::sync::Mutex<owner::Sessions>,
     owner_auth_pending: Arc<Semaphore>,
     owner_auth_last: std::sync::Mutex<Option<std::time::Instant>>,
@@ -342,7 +346,8 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
             || path.starts_with("/api/owner/")
             || path == "/api/vault"
             || path.starts_with("/api/skillstore-backup/")
-            || path.starts_with("/api/containers/"));
+            || path.starts_with("/api/containers/")
+            || path.starts_with("/api/app-login/"));
     // Fetch metadata identifies browser requests without changing the existing
     // Origin requirement for trusted host-key API callers.
     let browser = h.contains_key("sec-fetch-site");
@@ -373,7 +378,7 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
     headers.insert("cache-control", "no-store".parse().unwrap());
     headers.insert("referrer-policy", "no-referrer".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
-    headers.insert("content-security-policy","default-src 'self'; frame-src https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
+    headers.insert("content-security-policy", app.csp.clone());
     res
 }
 async fn inventory(
@@ -680,6 +685,9 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     check_origins(&fleet, &console)?;
     let host = console_host(&console);
     let app = Arc::new(Manager {
+        csp: app_login::csp(&fleet)?,
+        #[cfg(feature = "vault")]
+        app_launches: Semaphore::new(2),
         journal: std::sync::Mutex::new(crate::journal::Journal::open(&root)?),
         storage: std::sync::Mutex::new(StorageStore::new(&root)),
         storage_checks: Semaphore::new(8),
@@ -845,10 +853,8 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
                 )
             }),
         )
-        .route(
-            "/api/apps",
-            get(|State(app): State<App>| async move { Json(json!(app.fleet.app)) }),
-        )
+        .route("/api/apps", get(app_login::list))
+        .route("/api/app-login/{node}/{resource}", post(app_login::issue))
         .route("/api/fleet", get(inventory))
         .route("/api/storage", get(storage_overview))
         .route("/api/storage/{node}", axum::routing::post(storage_check))

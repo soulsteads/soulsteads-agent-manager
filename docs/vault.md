@@ -6,6 +6,45 @@ Use **Add credential** to store an API secret or an SSH private key under an ope
 
 Access Vault through Manager's loopback console or the documented private SSH tunnel. Unlocking enables the current signed-in tab for up to 15 minutes. **Lock vault** or **Sign out** closes that access promptly when Manager is reachable. A lost connection leaves the session bounded by its original expiration. A new unlock replaces the previous unlock session. A restart begins locked. The access key and the vault passphrase serve separate purposes.
 
+## Open Model Router already signed in
+
+This first adapter is for Manager and Router dashboards on the same trusted
+machine, opened in a local browser. In Vault, save the Router **dashboard
+operator key** as an API secret, then copy the credential ID from its card.
+An inference or legacy status key cannot sign in.
+
+Set `SOULSTEADS_ROUTER_DASHBOARD_MANAGER_ORIGIN` in Router to the exact
+Manager origin, for example `http://127.0.0.1:7310`. Keep the Router console
+on its own loopback port in key or both authentication mode. In Manager's
+private `fleet.toml`, add the credential ID to the existing local app binding:
+
+```toml
+[[app]]
+node = "my-machine"
+resource = "model-router"
+name = "Model Router"
+url = "http://127.0.0.1:4012/dashboard"
+router_dashboard_key = "00000000-0000-0000-0000-000000000000"
+```
+
+Replace the IDs and ports with yours, then restart Manager and Router.
+Unlock Vault and click the app's normal **Open** link. Manager uses the key
+server-side and the browser exchanges a short-lived ticket for the normal
+Router session. Neither appears in the URL. Use **Open in new tab** from
+the link's context menu for normal manual sign-in. Locking Vault prevents
+new launches; existing Router sessions end when you sign out there.
+
+Do not expose either launch endpoint through a proxy. Remote Vault-backed
+launches need separate product-specific support. Other apps and Router
+links without this binding still open normally.
+
+For development, build both repositories and run `python3 -B tests/router_login.py`
+with `MANAGER_BIN`, `ROUTER_BIN`, and `ROUTER_SOURCE` set to absolute paths.
+Use Playwright Chromium (or set `NODE_PATH` and `CHROMIUM_BIN` for a local
+installation). The fixture uses synthetic credentials and disposable local
+state; it checks the locked-Vault case and actual desktop and mobile-width
+browser navigation.
+
 ## Approve an SSH credential for a machine
 
 1. Configure the [remote node helper and restricted authorized key](operations.md#additional-machines). Obtain the host public key from a trusted operator or trusted machine channel. The SSH key you add to Vault must have its corresponding public key authorized for the helper's restricted command.

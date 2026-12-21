@@ -647,6 +647,44 @@ impl Vault {
         Ok(())
     }
 
+    // Called only for an operator-pinned dashboard binding. Never serialize this
+    // value to the Manager browser or let a request choose a credential ID.
+    pub(crate) fn router_operator_key(
+        &self,
+        token: Option<Uuid>,
+        id: Uuid,
+    ) -> Result<axum::http::HeaderValue> {
+        let mut state = self.session()?;
+        let session = Self::allowed(&mut state, token)?;
+        let db = self.connection(false)?.ok_or(Error::Missing)?;
+        let id_text = id.to_string();
+        let bytes: Vec<u8> = db.query_row(
+            "SELECT ciphertext FROM records WHERE id=? AND kind='api_secret' AND length(ciphertext) <= ?",
+            params![id_text, MAX_CIPHERTEXT], |row| row.get(0),
+        ).optional()?.ok_or(Error::Missing)?;
+        self.check_provider_use(&db, &id_text, Kind::ApiSecret)?;
+        let payload: RecordPayload = serde_json::from_reader(decrypt(&bytes, &session.identity)?)
+            .map_err(|_| Error::Fault)?;
+        let key = payload.secret.0.expose_secret();
+        if payload.id != id
+            || payload.kind != Kind::ApiSecret
+            || key.len() != 43
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return Err(Error::Rejected);
+        }
+        let mut value = [0_u8; 50];
+        value[..7].copy_from_slice(b"Bearer ");
+        value[7..].copy_from_slice(key.as_bytes());
+        let header = axum::http::HeaderValue::from_bytes(&value);
+        value.fill(0);
+        let mut header = header.map_err(|_| Error::Rejected)?;
+        header.set_sensitive(true);
+        Ok(header)
+    }
+
     pub fn ssh(&self, token: Option<Uuid>, machine: &str, target: &SshTarget) -> Result<SshLease> {
         let mut state = self.session()?;
         let session = Self::allowed(&mut state, token)?;

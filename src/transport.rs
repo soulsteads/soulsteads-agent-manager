@@ -172,6 +172,7 @@ impl Fleet {
             }
         }
         ensure!(fleet.app.len() <= 128, "too many applications");
+        let mut launch_targets = HashSet::new();
         for app in &fleet.app {
             ensure!(
                 seen.contains(&app.node)
@@ -181,6 +182,17 @@ impl Fleet {
                 "invalid app binding"
             );
             app.endpoint()?;
+            if app.router_dashboard_key.is_some() {
+                ensure!(
+                    app.router_launch_port().is_some()
+                        && !app.embed
+                        && fleet.machine.iter().any(|m| m.id == app.node && m.local.is_some())
+                        && launch_targets.insert((&app.node, &app.resource))
+                        && fleet.app.iter().filter(|other| other.node == app.node
+                            && other.resource == app.resource).count() == 1,
+                    "Router key launch needs one non-embedded local app binding to http://127.0.0.1:PORT/dashboard"
+                );
+            }
         }
         Ok(fleet)
     }
@@ -476,8 +488,18 @@ pub struct Integration {
     pub url: String,
     #[serde(default)]
     pub embed: bool,
+    #[serde(default, skip_serializing)]
+    pub router_dashboard_key: Option<uuid::Uuid>,
 }
 impl Integration {
+    pub(crate) fn router_launch_port(&self) -> Option<u16> {
+        let url = self.endpoint().ok()?;
+        (url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.path() == "/dashboard")
+            .then(|| url.port().filter(|port| *port != 0))
+            .flatten()
+    }
     pub fn endpoint(&self) -> Result<url::Url> {
         let u = url::Url::parse(&self.url).map_err(|_| anyhow::anyhow!("invalid app URL"))?;
         ensure!(
@@ -522,7 +544,32 @@ fn only_direct_trusted_destinations() {
             resource: "chat".into(),
             name: "chat".into(),
             embed: true,
+            router_dashboard_key: None,
         };
         assert_eq!(app.endpoint().is_ok(), ok);
+    }
+}
+
+#[test]
+fn router_launch_targets_only_the_canonical_local_dashboard() {
+    for (url, port) in [
+        ("http://127.0.0.1:4012/dashboard", Some(4012)),
+        ("http://127.0.0.1:80/dashboard", None),
+        ("http://localhost:4012/dashboard", None),
+        ("https://127.0.0.1:4012/dashboard", None),
+        ("http://127.0.0.1:4012/dashboard?key=1", None),
+        ("http://127.0.0.1:4012/dashboard/", None),
+        ("http://127.0.0.1:4012/dashboard#key", None),
+        ("https://example.test/dashboard", None),
+    ] {
+        let binding = Integration {
+            url: url.into(),
+            node: "local".into(),
+            resource: "router".into(),
+            name: "Router".into(),
+            embed: false,
+            router_dashboard_key: Some(uuid::Uuid::nil()),
+        };
+        assert_eq!(binding.router_launch_port(), port, "{url}");
     }
 }
