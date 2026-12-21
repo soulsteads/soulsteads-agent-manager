@@ -1,4 +1,4 @@
-mod messaging_health;
+mod http_health;
 
 use crate::disk::{self, Enrollment};
 use crate::docker;
@@ -55,6 +55,8 @@ struct Resource {
     hermes_plugins: Option<crate::hermes_plugins::Enrollment>,
     #[serde(default)]
     messaging_web_health: bool,
+    #[serde(default)]
+    hindsight_health: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -70,6 +72,7 @@ pub enum Kind {
     Harness,
     Forge,
     Skillstore,
+    Hindsight,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
@@ -133,6 +136,8 @@ pub struct Item {
     pub listening: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messaging_web_responded: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hindsight_ready: Option<bool>,
     pub revision: String,
     pub agents: Vec<String>,
 }
@@ -177,10 +182,10 @@ pub(crate) const MAX_INVENTORY_RESOURCES: usize = 128;
 const INVENTORY_CONCURRENCY: usize = 16;
 const OBSERVE_TIMEOUT: Duration = Duration::from_secs(3);
 const PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
-const MESSAGING_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+const HTTP_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 pub(crate) const INVENTORY_PROBE_BUDGET: Duration = OBSERVE_TIMEOUT
     .saturating_add(PORT_PROBE_TIMEOUT)
-    .saturating_add(MESSAGING_HEALTH_TIMEOUT)
+    .saturating_add(HTTP_HEALTH_TIMEOUT)
     .saturating_mul(MAX_INVENTORY_RESOURCES.div_ceil(INVENTORY_CONCURRENCY) as u32);
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -311,18 +316,23 @@ impl Resource {
                 actions.push(Action::Start);
             }
         }
-        let (listening, messaging_web_responded) = if let Some(port) = self.port {
+        let probe = match self.kind {
+            Kind::Messaging if self.messaging_web_health => Some(http_health::Probe::Messaging),
+            Kind::Hindsight if self.hindsight_health => Some(http_health::Probe::Hindsight),
+            _ => None,
+        };
+        let (listening, responded) = if let Some(port) = self.port {
             let stream = timeout(
                 PORT_PROBE_TIMEOUT,
                 TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)),
             )
             .await;
             let listening = matches!(stream, Ok(Ok(_)));
-            let responded = if self.messaging_web_health {
+            let responded = if let Some(probe) = probe {
                 Some(match stream {
                     Ok(Ok(stream)) => timeout(
-                        MESSAGING_HEALTH_TIMEOUT,
-                        messaging_health::responds(stream, port),
+                        HTTP_HEALTH_TIMEOUT,
+                        http_health::responds(stream, port, probe),
                     )
                     .await
                     .unwrap_or(false),
@@ -344,6 +354,7 @@ impl Resource {
             service,
             listening,
             messaging_web_responded: None,
+            hindsight_ready: None,
             revision: String::new(),
             agents: self.agents.clone(),
         };
@@ -352,7 +363,11 @@ impl Resource {
         hash.update(serde_json::to_vec(&item).unwrap());
         item.revision = format!("{:x}", hash.finalize());
         // Endpoint response is display evidence, not authority to control a unit.
-        item.messaging_web_responded = messaging_web_responded;
+        match probe {
+            Some(http_health::Probe::Messaging) => item.messaging_web_responded = responded,
+            Some(http_health::Probe::Hindsight) => item.hindsight_ready = responded,
+            None => {}
+        }
         // Elapsed time is display data, not a change to action authority.
         if let Some(service) = &mut item.service {
             service.uptime_seconds = monotonic_us().and_then(|now| service.uptime_at(now));
@@ -638,6 +653,10 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
         ensure!(
             !r.messaging_web_health || r.kind == Kind::Messaging && r.port.is_some(),
             "Messaging web health needs a messaging resource and port"
+        );
+        ensure!(
+            !r.hindsight_health || r.kind == Kind::Hindsight && r.port.is_some(),
+            "Hindsight health needs a hindsight resource and port"
         );
         if r.kind == Kind::Manager {
             ensure!(

@@ -192,13 +192,6 @@ fn harness_and_forge_use_existing_inventory_without_implicit_controls() {
 
 #[test]
 fn messaging_health_distinguishes_a_real_response_from_an_open_port() {
-    use std::{
-        io::{BufRead, BufReader},
-        net::{Ipv4Addr, TcpListener},
-        thread,
-        time::Duration,
-    };
-
     for (status, content_type, body, expected) in [
         (
             "200 OK",
@@ -248,48 +241,15 @@ fn messaging_health_distinguishes_a_real_response_from_an_open_port() {
         ),
         ("stall", "", String::new(), false),
     ] {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = thread::spawn(move || {
-            let (mut client, _) = listener.accept().unwrap();
-            client
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut lines = BufReader::new(&mut client).lines();
-            assert_eq!(lines.next().unwrap().unwrap(), "GET /health HTTP/1.1");
-            let headers: Vec<_> = lines
-                .map_while(Result::ok)
-                .take_while(|line| !line.is_empty())
-                .collect();
-            assert_eq!(
-                headers,
-                [
-                    format!("host: 127.0.0.1:{port}"),
-                    "connection: close".to_owned()
-                ]
-            );
-            if status == "stall" {
-                thread::sleep(Duration::from_millis(800));
-                return;
-            }
-            let _ = write!(
-                client,
-                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nLocation: /wrong\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        });
-        let reply = node(
-            &format!("id='east'\n[[resource]]\nid='chat'\nkind='messaging'\nport={port}\nmessaging_web_health=true\n"),
-            json!({"op":"inventory","node":"east"}),
-        ).unwrap();
-        server.join().unwrap();
-        let item = &reply["resources"][0];
-        assert_eq!(item["listening"], true);
-        assert_eq!(
-            item["messaging_web_responded"], expected,
-            "{status} {content_type}"
+        assert_health_probe(
+            "messaging",
+            "messaging_web_health",
+            "messaging_web_responded",
+            status,
+            content_type,
+            body,
+            expected,
         );
-        assert_eq!(item["actions"], json!([]));
     }
 }
 
@@ -319,4 +279,154 @@ fn messaging_health_is_opt_in_and_only_valid_for_messaging_with_a_port() {
             .is_none()
         );
     }
+}
+
+#[test]
+fn hindsight_health_checks_database_readiness_without_credentials() {
+    for (status, content_type, body, expected) in [
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"healthy","database":"connected"}"#.to_owned(),
+            true,
+        ),
+        (
+            "200 OK",
+            "text/html",
+            "<h1>Still starting</h1>".to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"healthy","database":"unavailable"}"#.to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            r#"{"status":"healthy"}"#.to_owned(),
+            false,
+        ),
+        (
+            "503 Service Unavailable",
+            "application/json",
+            r#"{"status":"healthy","database":"connected"}"#.to_owned(),
+            false,
+        ),
+        (
+            "302 Found",
+            "application/json",
+            r#"{"status":"healthy","database":"connected"}"#.to_owned(),
+            false,
+        ),
+        (
+            "200 OK",
+            "application/json",
+            format!(
+                "{}{}",
+                r#"{"status":"healthy","database":"connected"}"#,
+                " ".repeat(4096)
+            ),
+            false,
+        ),
+        ("stall", "", String::new(), false),
+    ] {
+        assert_health_probe(
+            "hindsight",
+            "hindsight_health",
+            "hindsight_ready",
+            status,
+            content_type,
+            body,
+            expected,
+        );
+    }
+}
+
+#[test]
+fn hindsight_health_requires_the_hindsight_kind_and_a_port() {
+    let request = json!({"op":"inventory","node":"east"});
+    let root = "id='east'\n[[resource]]\nid='memory'\n";
+    for fields in [
+        "kind='hindsight'\npath='/unused'\n",
+        "kind='router'\nport=43210\n",
+    ] {
+        assert!(
+            node(
+                &format!("{root}{fields}hindsight_health=true\n"),
+                request.clone(),
+            )
+            .is_none()
+        );
+    }
+    let unchecked = node(
+        &format!("{root}kind='hindsight'\npath='/unused'\n"),
+        request,
+    )
+    .unwrap();
+    assert!(unchecked["resources"][0].get("hindsight_ready").is_none());
+}
+
+fn assert_health_probe(
+    kind: &str,
+    opt_in: &str,
+    result_field: &str,
+    status: &str,
+    content_type: &str,
+    body: String,
+    expected: bool,
+) {
+    use std::{
+        io::{BufRead, BufReader},
+        net::{Ipv4Addr, TcpListener},
+        thread,
+        time::Duration,
+    };
+
+    let status = status.to_owned();
+    let content_type = content_type.to_owned();
+    let info = format!("{status} {content_type}");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut lines = BufReader::new(&mut client).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "GET /health HTTP/1.1");
+        let headers: Vec<_> = lines
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                format!("host: 127.0.0.1:{port}"),
+                "connection: close".to_owned()
+            ]
+        );
+        if status == "stall" {
+            thread::sleep(Duration::from_millis(800));
+            return;
+        }
+        let _ = write!(
+            client,
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nLocation: /wrong\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let reply = node(
+        &format!(
+            "id='east'\n[[resource]]\nid='service'\nkind='{kind}'\nport={port}\n{opt_in}=true\n"
+        ),
+        json!({"op":"inventory","node":"east"}),
+    )
+    .unwrap();
+    server.join().unwrap();
+    let item = &reply["resources"][0];
+    assert_eq!(item["listening"], true);
+    assert_eq!(item[result_field], expected, "{info}");
+    assert_eq!(item["actions"], json!([]));
 }

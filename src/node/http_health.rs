@@ -1,4 +1,4 @@
-//! Fixed, read-only probe of the native Agent Messaging web connector.
+//! Fixed, read-only loopback probes for explicitly enrolled services.
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
@@ -6,14 +6,41 @@ use serde::Deserialize;
 use tokio::net::TcpStream;
 
 #[derive(Deserialize)]
-struct Health {
+struct MessagingHealth {
     status: String,
     connector: String,
     #[serde(rename = "clients")]
     _clients: u64,
 }
 
-pub(super) async fn responds(stream: TcpStream, port: u16) -> bool {
+#[derive(Clone, Copy)]
+pub(super) enum Probe {
+    Messaging,
+    Hindsight,
+}
+
+#[derive(Deserialize)]
+struct HindsightHealth {
+    status: String,
+    database: String,
+}
+
+impl Probe {
+    fn matches(self, body: &[u8]) -> bool {
+        match self {
+            Self::Messaging => {
+                serde_json::from_slice::<MessagingHealth>(body).is_ok_and(|health| {
+                    // No attached clients does not make the connector unhealthy.
+                    health.status == "ok" && health.connector == "web"
+                })
+            }
+            Self::Hindsight => serde_json::from_slice::<HindsightHealth>(body)
+                .is_ok_and(|health| health.status == "healthy" && health.database == "connected"),
+        }
+    }
+}
+
+pub(super) async fn responds(stream: TcpStream, port: u16, probe: Probe) -> bool {
     let Ok((mut sender, connection)) = http1::Builder::new()
         .max_buf_size(8 * 1024)
         .handshake(TokioIo::new(stream))
@@ -49,10 +76,7 @@ pub(super) async fn responds(stream: TcpStream, port: u16) -> bool {
         let Ok(body) = Limited::new(reply.into_body(), 4096).collect().await else {
             return false;
         };
-        serde_json::from_slice::<Health>(&body.to_bytes()).is_ok_and(|health| {
-            // A headless connector with no browser attached is still healthy.
-            health.status == "ok" && health.connector == "web"
-        })
+        probe.matches(&body.to_bytes())
     };
     tokio::pin!(exchange);
     tokio::select! {

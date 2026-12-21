@@ -16,6 +16,7 @@
     "chat-connector": "Chat Connector",
     "skillstore-rust": "Skillstore Rust beta",
     hermes: "Hermes",
+    hindsight: "Hindsight",
     openclaw: "OpenClaw",
   };
   const navSections = {
@@ -35,6 +36,7 @@
     path: "Path findings",
     tcp: "TCP findings",
     messagingWeb: "Messaging web findings",
+    hindsightHealth: "Hindsight readiness findings",
   };
   const filters = ["query", "group", "machine", "product", "finding", "serviceState", "outcome"];
   const pageSize = 36;
@@ -870,6 +872,13 @@
       }
       checks.append(el("li", web));
     }
+    if (prior.kind === "hindsight") {
+      const readiness = !unitVerified ? "Not checked against a confirmed running service."
+        : r.hindsight_ready === true ? "Database readiness endpoint responded."
+        : r.hindsight_ready === false ? "Database readiness not verified."
+        : "No Hindsight health check configured.";
+      checks.append(el("li", `Hindsight: ${readiness}`));
+    }
     checks.append(el("li", "Agent and job recovery: Not verified. Check the original session or run a private test in the owning app."));
     const details = $("serviceRecoveryDetails");
     details.replaceChildren(
@@ -1039,6 +1048,11 @@
         badge(r.messaging_web_responded ? "Messaging web responding" : "Messaging web not responding",
           r.messaging_web_responded ? "good" : "warn"),
       );
+    if (typeof r.hindsight_ready === "boolean")
+      chips.push(
+        badge(r.hindsight_ready ? "Hindsight database ready" : "Hindsight readiness not verified",
+          r.hindsight_ready ? "good" : "warn"),
+      );
     return chips;
   }
   function resourceFindings(r) {
@@ -1047,6 +1061,7 @@
     if (["missing", "unavailable"].includes(r.presence)) result.push("path");
     if (r.listening === false) result.push("tcp");
     if (r.messaging_web_responded === false) result.push("messagingWeb");
+    if (r.hindsight_ready === false) result.push("hindsightHealth");
     return result;
   }
   function paginate(items, draw, empty) {
@@ -2443,6 +2458,10 @@
       if (inventory.some(({ r }) => typeof r.messaging_web_responded === "boolean")) {
         findingCounts.push(["messagingWeb", "Messaging web findings",
           issues.filter((row) => row.findings.includes("messagingWeb")).length]);
+      }
+      if (inventory.some(({ r }) => typeof r.hindsight_ready === "boolean")) {
+        findingCounts.push(["hindsightHealth", findings.hindsightHealth,
+          issues.filter((row) => row.findings.includes("hindsightHealth")).length]);
       }
       $("overviewMetrics").append(
         stats,
