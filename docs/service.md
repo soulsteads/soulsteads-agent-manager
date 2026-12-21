@@ -43,11 +43,39 @@ To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager
 
 ## First sign-in
 
-Open the printed address, normally `http://127.0.0.1:7810/`. Open `~/.soulsteads-agent-manager/key` privately and paste its contents into the console. Never put it in a URL, command argument, chat or ticket. On a remote server, use a private SSH tunnel with the same loopback port on each end.
+Open the printed loopback address, normally `http://127.0.0.1:7810/`. On a
+new install with owner accounts, open `~/.soulsteads-agent-manager/key`
+privately and enter the key in the first-run form. Choose a username and a
+password of at least 15 characters, or ask Manager to generate one. Save a
+generated password before continuing; the console displays it once. After
+creation, sign in with your username and password. The setup key cannot
+replace the owner account or sign you in through the browser.
+
+Or create the account first from a private local terminal, after setting up
+the service directory:
+
+```sh
+~/.soulsteads-agent-manager/bin/soulsteads-agent-manager account-setup ~/.soulsteads-agent-manager
+```
+
+The CLI prompts for a username and masks password entry. To generate a
+password instead, add `--generate`. This command creates the first account
+only; password reset and rotation are not yet provided. Keep the password in
+a password manager. The owner record contains a salted Argon2id hash, not
+the password. Browser sessions expire after eight hours, after sign-out,
+or if Manager restarts; the console holds its session token in page memory,
+not browser storage.
+
+Older installations keep their current sign-in until you choose **Create an
+owner account**. Automation that uses the existing key from a trusted
+non-browser API client is unchanged; it still has full Manager access.
+Keep the key on the host, not in a URL, argument, chat, or ticket. On a remote
+server use a private SSH tunnel with the same loopback port on each end.
+Manager does not offer public exposure or self-registration.
 
 The installer checks a stable process ID, the sign-in page and rejection of unauthenticated inventory requests. After sign-in, confirm that **local** reports one resource, **console**. This checks Manager’s TCP port only. No agent, profile or remote machine is discovered automatically.
 
-All state is under `~/.soulsteads-agent-manager` (0700): `key` (0600), `bin/soulsteads-agent-manager`, `node.toml`, `fleet.toml` and `activity.db`. The service runs independently of your checkout. For CLI use, add `~/.soulsteads-agent-manager/bin` to your shell’s PATH.
+All state is under `~/.soulsteads-agent-manager` (0700): `key` and (when set up) `owner-account.json` (0600), `bin/soulsteads-agent-manager`, `node.toml`, `fleet.toml` and `activity.db`. The service runs independently of your checkout. For CLI use, add `~/.soulsteads-agent-manager/bin` to your shell’s PATH.
 
 ## Add your first profile
 

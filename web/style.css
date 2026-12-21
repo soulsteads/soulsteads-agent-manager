@@ -243,6 +243,28 @@ dialog,
   font-weight: 650;
 }
 
+#signin > div:not(.identity) + div {
+  margin-top: 12px;
+}
+
+#generate-field label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+#signin #owner-generate {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+}
+
+#generated-saved,
+#owner-enroll {
+  margin-top: 8px;
+}
+
 #problem {
   margin: 6px 0 8px;
   min-height: 1.5em;

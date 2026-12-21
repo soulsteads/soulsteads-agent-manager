@@ -30,11 +30,30 @@
             <h1>Agent Manager</h1>
           </div>
         </div>
-        <p class="signin-intro">Sign in to view your private Agent inventory.</p>
-        <label for="key">Access key</label>
-        <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
+        <p id="signin-intro" class="signin-intro">Sign in to view your private Agent inventory.</p>
+        <div id="key-field">
+          <label for="key" id="key-label">Access key</label>
+          <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
+        </div>
+        <div id="username-field" hidden>
+          <label for="owner-username">Username</label>
+          <input id="owner-username" autocomplete="username" maxlength="48" />
+        </div>
+        <div id="password-field" hidden>
+          <label for="owner-password">Password</label>
+          <input type="password" id="owner-password" maxlength="512" />
+        </div>
+        <div id="generate-field" hidden>
+          <label for="owner-generate"><input type="checkbox" id="owner-generate" /> Generate a password for me</label>
+        </div>
+        <div id="generated-field" hidden>
+          <label for="generated-password">Generated password. Save it now; it is shown only once.</label>
+          <input id="generated-password" autocomplete="off" readonly />
+          <button id="generated-saved" type="button">I saved it</button>
+        </div>
         <p id="problem" role="status"></p>
-        <button class="primary">Sign in</button>
+        <button id="signin-submit" class="primary">Sign in</button>
+        <button id="owner-enroll" type="button" hidden>Create an owner account</button>
       </form>
     </main>
     <div id="shell" hidden>

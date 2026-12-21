@@ -138,6 +138,12 @@ def test_install(platform):
             client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with client.open(request, timeout=4) as response:
                 fleet = json.load(response)
+            marker = state / 'owner-setup-required'
+            assert marker.stat().st_mode & 0o777 == 0o600
+            with client.open(url + '/api/owner', timeout=4) as response:
+                assert json.load(response) == {'mode': 'required'}
+            assert 'create your account' in result.stdout
+
             assert len(fleet) == 1 and fleet[0]['online']
             probe, = fleet[0]['resources']
             assert probe['kind'] == 'manager' and probe['listening'] and probe['actions'] == []

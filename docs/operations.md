@@ -43,7 +43,12 @@ From the same shell, check the configuration and start the console only if the c
   "$manager" serve manager-state --port 7810
 ```
 
-Open the printed loopback URL and enter the key from the private file. Do not post it to chat. The key is held in page memory, not URL or browser storage. Reload or sign out to clear it. To revoke a key, stop Manager, replace the file and restart.
+Open the printed loopback URL and choose **Create an owner account**, or run
+`"$manager" account-setup "$HOME/manager-state"` from a private terminal.
+Follow [first sign-in](service.md#first-sign-in) to choose or generate a
+password. Older key-only builds use the private key file. For trusted API
+clients, revoke the host key by stopping Manager, replacing the file, and
+restarting. Do not post the key or password to chat.
 
 Do not expose the listener directly; for a remote browser use a private SSH tunnel with the same loopback port at both ends. Only trust apps you operate. Keep all settings and `activity.db` private; restart to load new settings.
 

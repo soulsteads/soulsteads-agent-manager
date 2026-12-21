@@ -1,0 +1,113 @@
+// Run against a locally built Manager; only two disposable loopback accounts.
+const assert = require("node:assert/strict");
+const { once } = require("node:events");
+const { spawn } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const bin = path.resolve(process.env.MANAGER_BIN || "target/debug/soulsteads-agent-manager");
+const base = fs.mkdtempSync(path.join(os.tmpdir(), "manager-owner-"));
+const delay = () => new Promise(resolve => setTimeout(resolve, 550));
+const nodes = [];
+const rootFor = (name, key) => {
+  const root = fs.mkdtempSync(path.join(base, name + "-"));
+  const write = (name, value) => fs.writeFileSync(path.join(root, name), value, { mode: 0o600 });
+  write("key", key);
+  write("owner-setup-required", "");
+  write("node.toml", "id='local'\n[[resource]]\nid='console'\nkind='manager'\nport=7810\n");
+  write("fleet.toml", `[[machine]]\nid='local'\nlocal='${root}/node.toml'\n`);
+  return root;
+};
+async function serve(root) {
+  const child = spawn(bin, ["serve", root, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
+  nodes.push(child);
+  const [line] = await once(child.stdout, "data");
+  return { child, url: line.toString().trim() };
+}
+async function stop(child) {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  }
+}
+async function go() {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    for (const generate of [false, true]) {
+      const key = randomBytes(32).toString("hex");
+      const root = rootFor(generate ? "generated" : "chosen", key);
+      const { child, url } = await serve(root);
+      const page = await browser.newPage({ viewport: generate ? {width: 390, height: 780} : {width: 1280, height: 720} });
+      page.setDefaultTimeout(7000);
+      const errors = [];
+      page.on("pageerror", e => errors.push(e.message));
+      await page.goto(url);
+      const enroll = page.getByRole("button", { name: "Create account", exact: true });
+      await enroll.waitFor();
+      await page.getByLabel("Private setup key").fill(key);
+      await page.getByLabel("Username", { exact: true }).fill("owner");
+      let password = "disposable chosen " + randomBytes(8).toString("hex");
+      if (generate) await page.getByLabel("Generate a password for me").check();
+      else await page.getByLabel("Password", { exact: true }).fill(password);
+      await enroll.click();
+      if (generate) {
+        const display = page.locator("#generated-password");
+        await display.waitFor();
+        password = await display.inputValue();
+        assert.match(password, /^[0-9a-f]{32}$/);
+        await page.getByRole("button", { name: "I saved it" }).click();
+        assert.equal(await display.inputValue(), "");
+      }
+      const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+      await signIn.waitFor();
+      const file = path.join(root, "owner-account.json");
+      const record = fs.readFileSync(file, "utf8");
+      assert.ok(JSON.parse(record).hash.startsWith("$argon2id$"));
+      assert.ok(!record.includes(password));
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      await delay();
+      await page.getByLabel("Username", { exact: true }).fill("owner");
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      let request = page.waitForRequest(r => r.url() === `${url}/api/fleet`);
+      await signIn.click();
+      await page.locator("#shell").waitFor({ state: "visible" });
+      const header = (await request).headers().authorization;
+      assert.ok(header.startsWith("Bearer owner."));
+      if (generate) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      const logout = page.waitForResponse(r => r.url() === `${url}/api/owner/logout`);
+      await page.getByRole("button", { name: "Sign out" }).click();
+      assert.equal((await logout).status(), 204);
+      assert.equal((await fetch(url + "/api/fleet", { headers: { authorization: header } })).status, 401);
+      assert.equal((await fetch(url + "/api/fleet", { headers: { authorization: "Bearer " + key } })).status, 200);
+      await page.getByLabel("Username", { exact: true }).fill("owner");
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      request = page.waitForRequest(r => r.url() === `${url}/api/fleet`);
+      await signIn.click();
+      await page.locator("#shell").waitFor({ state: "visible" });
+      const oldSession = (await request).headers().authorization;
+      assert.deepEqual(errors, []);
+      await page.close();
+      await stop(child);
+      const restarted = await serve(root);
+      const restore = await browser.newPage();
+      await restore.goto(restarted.url);
+      await restore.getByLabel("Username", { exact: true }).fill("owner");
+      assert.equal(await restore.locator("#key-field").isVisible(), false);
+      assert.equal((await fetch(restarted.url + "/api/fleet", { headers: { authorization: oldSession } })).status, 401);
+      await restore.getByLabel("Password", { exact: true }).fill(password);
+      await restore.getByRole("button", { name: "Sign in", exact: true }).click();
+      await restore.getByRole("button", { name: "Sign out" }).waitFor();
+      await restore.close();
+      await stop(restarted.child);
+    }
+  } finally { await browser.close(); }
+}
+go().then(() => console.log("Owner setup passed (chosen/generated, relaunch, sign-out, and trusted API key)."))
+  .catch(error => { console.error(error); process.exitCode = 1; })
+  .finally(async () => {
+    await Promise.all(nodes.map(stop));
+    fs.rmSync(base, { recursive: true, force: true });
+  });

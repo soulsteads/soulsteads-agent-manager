@@ -40,6 +40,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked
       - run: python3 tests/fleet.py
+      - run: python3 tests/owner_cli.py
       - run: python3 tests/install.py
       - run: target/debug/soulsteads-agent-manager --version
 

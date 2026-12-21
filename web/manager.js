@@ -110,7 +110,7 @@
       try {
         return await api(route, body);
       } catch (error) {
-        if (session === current && error.message === "401") logout("Access key not accepted.");
+        if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         throw error;
       }
     },
@@ -139,7 +139,7 @@
     try {
       return await api(route, body);
     } catch (error) {
-      if (session === current && error.message === "401") logout("Access key not accepted.");
+      if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       throw error;
     }
   }, () => {
@@ -156,7 +156,7 @@
       try {
         return await api(route, body);
       } catch (error) {
-        if (session === current && error.message === "401") logout("Access key not accepted.");
+        if (session === current && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         throw error;
       }
     },
@@ -351,7 +351,11 @@
   }
   function logout(message = "") {
     closeBackup();
-    lockVaultSession(key, activeVaultSession());
+    const locked = lockVaultSession(key, activeVaultSession());
+    if (key.startsWith("owner.")) {
+      const bearer = key;
+      void Promise.resolve(locked).finally(() => ownerRequest("logout", {}, bearer).catch(() => {}));
+    }
     setVaultSession("");
     vault?.clear();
     $("view-vault").hidden = true;
@@ -406,9 +410,9 @@
     $("problem").classList.toggle("error", Boolean(message));
     if (message === "Access key not accepted.") $("key").setAttribute("aria-invalid", "true");
     else $("key").removeAttribute("aria-invalid");
-    $("key").focus();
+    ($("username-field").hidden ? $("key") : $("owner-username")).focus();
     $("refresh").disabled = false;
-    $("signin").querySelector("button").disabled = false;
+    $("signin-submit").disabled = false;
   }
   async function api(path, body) {
     const token = activeVaultSession();
@@ -466,7 +470,7 @@
   }
   function lockVaultSession(bearer, token) {
     if (!bearer || !token) return;
-    void fetch("/api/vault", {
+    return fetch("/api/vault", {
       method: "POST", cache: "no-store", redirect: "error", credentials: "omit", keepalive: true,
       headers: {
         Authorization: `Bearer ${bearer}`, "Content-Type": "application/json",
@@ -513,7 +517,7 @@
       return data;
     } catch (error) {
       if (current !== session || page !== vaultPage) throw error;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       if (error.message === "423" && original === vaultSession) setVaultSession("");
       if (original && original === activeVaultSession()) {
         if (error.providerRevoked && error.affectedMachines.length) {
@@ -547,7 +551,7 @@
       publishRefresh("");
     } catch (error) {
       if (session !== current || token !== vaultSession || request !== fleetRead) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else if (!revokedMachines.length) {
         absorbSource("fleet", null, started);
         publishRefresh("");
@@ -557,7 +561,7 @@
   function lock(value) {
     busy = value;
     $("refresh").disabled = value;
-    $("signin").querySelector("button").disabled = value;
+    $("signin-submit").disabled = value;
     for (const e of document.querySelectorAll(".action")) e.disabled = value;
   }
   async function refresh(message = "") {
@@ -587,7 +591,7 @@
       } catch (error) {
         if (session !== current || (name === "fleet" && (vaultSession !== vaultToken || request !== fleetRead))) return;
         if (error.message === "401") {
-          logout("Access key not accepted.");
+          logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
           return;
         }
         absorbSource(name, null, started);
@@ -788,7 +792,7 @@
       section.replaceChildren(...serviceImpact(m, unit, data.labels).childNodes);
     }).catch((error) => {
       if (!current()) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else waiting.textContent = "Profile names unavailable. Review the exact registered IDs above.";
     }).finally(() => {
       if (current()) $("go").disabled = false;
@@ -1049,7 +1053,7 @@
       if (inspectedHermes === request && data.node === m.id) request.data = data;
     }).catch((error) => {
       if (inspectedHermes === request && error.message === "401")
-        logout("Access key not accepted.");
+        logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
     }).finally(() => {
       if (inspectedHermes === request && tab === "Machines" &&
           inspectedMachine?.id === m.id && !intent && request.data) {
@@ -1217,7 +1221,7 @@
       const [latest] = await Promise.allSettled([api(base + "/latest")]);
       if (!current()) return;
       if ([action, latest].some((result) => result.reason?.message === "401")) {
-        logout("Access key not accepted.");
+        logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
         return;
       }
       const result = action.value;
@@ -1401,7 +1405,7 @@
       const data = await api(`hermes/${encodeURIComponent(node)}`);
       return current === session && data.node === node && Array.isArray(data.roots);
     } catch (error) {
-      if (current === session && error.message === "401") logout("Access key not accepted.");
+      if (current === session && error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       return false;
     }
   }
@@ -1413,7 +1417,7 @@
       if (discovery === request) request.data = data;
     }).catch((error) => {
       if (discovery !== request) return;
-      if (error.message === "401") logout("Access key not accepted.");
+      if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
       else request.unavailable = true;
     }).finally(() => {
       if (discovery === request && tab === "Hermes" && $("machine").value === node) {
@@ -1531,7 +1535,7 @@
             }
           }).catch((error) => {
             if (!stillSelected()) return;
-            if (error.message === "401") logout("Access key not accepted.");
+            if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
             else backupEntry.replaceChildren(text("Skillstore backup eligibility is unavailable. Check the approved helper and connection."));
           });
         }
@@ -1575,7 +1579,7 @@
               preview.replaceChildren(snippet);
             } catch (error) {
               if (!isCurrent()) return;
-              if (error.message === "401") logout("Access key not accepted.");
+              if (error.message === "401") logout(authMode === "account" ? "Your session ended. Sign in again." : "Access key not accepted.");
               else preview.replaceChildren(el("p",
                 "The policy addition is unavailable. Close and reopen this review to retry, or use manual setup.", "warning"));
             }
@@ -2360,12 +2364,114 @@
     $("problem").classList.remove("error");
     $("problem").textContent = "";
   };
-  $("signin").onsubmit = (e) => {
+  let authMode = "loading";
+  const ownerRequest = async (path, body, bearer = "") => {
+    const response = await fetch("/api/owner" + (path ? "/" + path : ""), {
+      method: body ? "POST" : "GET", cache: "no-store", redirect: "error",
+      credentials: "omit", keepalive: path === "logout",
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.status === 204 ? null : response.json();
+  };
+  function showAuth(mode) {
+    authMode = mode;
+    const setup = mode === "required" || mode === "enroll";
+    const account = mode === "account";
+    const withKey = setup || mode === "legacy";
+    $("key-field").hidden = !withKey;
+    $("key").required = withKey;
+    $("key-label").textContent = setup ? "Private setup key" : "Access key";
+    $("username-field").hidden = !(setup || account);
+    $("owner-username").required = setup || account;
+    $("generate-field").hidden = !setup;
+    $("owner-generate").checked = false;
+    $("generated-field").hidden = true;
+    $("generated-password").value = "";
+    $("signin-intro").textContent = setup
+      ? "Create the owner account. Enter the private setup key from this Manager's host."
+      : "Sign in to view your private Agent inventory.";
+    $("signin-submit").textContent = setup ? "Create account" : "Sign in";
+    $("signin-submit").hidden = false;
+    $("signin-submit").disabled = mode === "loading" || mode === "unavailable";
+    $("owner-enroll").hidden = mode !== "legacy";
+    toggleGenerated();
+  }
+  function toggleGenerated() {
+    const setup = authMode === "required" || authMode === "enroll";
+    const needed = authMode === "account" || (setup && !$("owner-generate").checked);
+    const password = $("owner-password");
+    $("password-field").hidden = !needed;
+    password.required = needed;
+    password.autocomplete = setup ? "new-password" : "current-password";
+    password.minLength = setup ? 15 : 0;
+    if (!needed) password.value = "";
+  }
+  $("owner-generate").onchange = toggleGenerated;
+  $("owner-enroll").onclick = () => {
+    showAuth("enroll");
+    $("key").focus();
+  };
+  $("generated-saved").onclick = () => {
+    showAuth("account");
+    $("owner-password").focus();
+  };
+  const authReady = ownerRequest("").then(result => showAuth(result.mode)).catch(() => {
+    showAuth("unavailable");
+    $("problem").textContent = "Could not check the Manager sign-in mode. Reload to try again.";
+  });
+  $("signin").onsubmit = async (e) => {
     e.preventDefault();
     if (busy) return;
-    key = $("key").value.trim();
+    const typedKey = $("key").value.trim();
+    await authReady;
+    if (busy) return;
+    if (authMode === "legacy") {
+      if (!typedKey) return;
+      key = typedKey;
+    } else {
+      const setup = authMode === "required" || authMode === "enroll";
+      if (!setup && authMode !== "account") return;
+      const username = $("owner-username").value.trim();
+      const password = $("owner-password").value;
+      const generate = setup && $("owner-generate").checked;
+      $("key").value = "";
+      $("owner-password").value = "";
+      lock(true);
+      try {
+        const result = await ownerRequest(setup ? "setup" : "login",
+          generate ? { username, generate } : { username, password }, setup ? typedKey : "");
+        if (setup) {
+          showAuth("account");
+          if (result.generated_password) {
+            $("password-field").hidden = true;
+            $("owner-password").required = false;
+            $("generated-field").hidden = false;
+            $("generated-password").value = result.generated_password;
+            $("signin-submit").hidden = true;
+            $("generated-password").select();
+          } else $("owner-password").focus();
+          $("problem").textContent = "Account created. Sign in with your username and password.";
+          return;
+        }
+        key = result.session;
+      } catch (error) {
+        if (error.message === "409") showAuth("account");
+        $("problem").textContent = error.message === "429"
+          ? "Please wait a moment and try again."
+          : setup
+            ? "Account setup did not complete. Check the setup key and use a valid username and a password of at least 15 characters."
+            : "Username or password not accepted.";
+        return;
+      } finally {
+        lock(false);
+      }
+    }
     $("key").value = "";
-    if (!key) return;
     session++;
     restoreRoute(history.state);
     $("problem").classList.remove("error");
