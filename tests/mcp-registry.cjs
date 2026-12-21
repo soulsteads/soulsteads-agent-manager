@@ -69,8 +69,25 @@ local='${join(root, "missing.toml")}'
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.locator("#shell").waitFor();
       const menu = page.getByRole("button", { name: "Menu", exact: true });
-      if (await menu.isVisible()) await menu.click();
-      await page.getByRole("button", { name: "MCP Registry", exact: true }).click();
+      const go = async (name) => {
+        if (await menu.isVisible()) await menu.click();
+        await page.getByRole("button", { name, exact: true }).click();
+      };
+      const filters = page.getByRole("button", { name: /^Filters/ });
+      if (await filters.isVisible()) await filters.click();
+      const product = page.locator("#product");
+      assert.equal(await product.locator('option[value="mcp"]').count(), 1);
+      await product.selectOption("mcp");
+      await go("Software");
+      assert.equal(await product.locator('option[value="mcp"]').count(), 0);
+      assert.equal(await product.inputValue(), "");
+      assert.equal(new URL(page.url()).searchParams.has("product"), false);
+      await page.locator(".software-card").first().waitFor();
+      await page.goBack();
+      assert.equal(await product.inputValue(), "mcp");
+      await page.goForward();
+      assert.equal(await product.inputValue(), "");
+      await go("MCP Registry");
       assert.equal(new URL(page.url()).searchParams.get("view"), "mcp-registry");
       const results = page.locator("#content");
       const http = results.locator(".inventory-row").filter({ hasText: "Streamable HTTP" });
@@ -81,7 +98,6 @@ local='${join(root, "missing.toml")}'
       assert.equal(await results.getByRole("heading", { name: "search", exact: true }).count(), 2);
       assert.equal(await results.getByRole("button", { name: /^(Start|Restart|Stop|Check)$/ }).count(), 0);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      const filters = page.getByRole("button", { name: /^Filters/ });
       if (await filters.isVisible()) await filters.click();
       await page.locator("#machine").selectOption("west");
       assert.equal(await http.count(), 0);
@@ -98,6 +114,10 @@ local='${join(root, "missing.toml")}'
         await http.getByText("TCP unavailable", { exact: true }).waitFor();
         await stdio.getByText("Configured only", { exact: true }).waitFor();
       }
+      await page.goto(new URL("/?view=software&product=mcp", url).href);
+      await page.locator(".software-card").first().waitFor();
+      assert.equal(await product.inputValue(), "");
+      assert.equal(new URL(page.url()).searchParams.has("product"), false);
       await page.close();
     }
     assert.equal(bytes, 0, "inventory must not send MCP messages or credentials");

@@ -236,6 +236,12 @@
     );
     if ([...e.options].some((o) => o.value === prev)) e.value = prev;
   }
+  function updateProductOptions() {
+    const products = Object.entries(names);
+    select("product", "All products", tab === "Software"
+      ? products.filter(([kind]) => softwareCatalog.some((entry) => entry.kind === kind))
+      : products);
+  }
   function saveRoute() {
     routeMemory.set(routeIndex, {
       inspectedAgent,
@@ -319,6 +325,7 @@
     nextRoute = Math.max(nextRoute, routeIndex);
     const params = new URLSearchParams(location.search);
     tab = tabs[views.indexOf(params.get("view"))] || "Overview";
+    updateProductOptions();
     requestedBackup = requestedReceipt(params);
     const node = params.get("container_node");
     const id = params.get("container");
@@ -348,6 +355,7 @@
     saveRoute();
     closeBackup();
     tab = name;
+    updateProductOptions();
     expand("menu", false);
     expand("filterToggle", false);
     inspectedAgent = null;
@@ -2783,7 +2791,6 @@
     $(container).addEventListener("keydown", collapse);
     if (!$(container).contains($(control))) $(control).addEventListener("keydown", collapse);
   }
-  select("product", "All products", Object.entries(names));
   select("finding", findings[""], Object.entries(findings).filter(([id]) => id));
   select("serviceState", "All service states", serviceStates.map((s) => [s, s]));
   select("outcome", "All outcomes", outcomes.map((s) => [s, cap(s)]));

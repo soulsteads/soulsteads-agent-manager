@@ -27,17 +27,18 @@ agents = ["atlas"]
 
 Use `stdio`, `streamable-http`, or `sse` (legacy). For HTTP/SSE, `port` is an
 optional TCP check of that exact IPv4 loopback port on the enrolled machine.
-A local systemd user `unit` is optional for any transport. It reports systemd
-state but cannot grant service controls. A client-launched stdio server can be
-registered without either; Manager never launches it to check whether it works.
+A local systemd user `unit` is optional for any transport. The helper can query
+its state with read-only `systemctl --user show`; the registration cannot grant
+service controls. A client-launched stdio server can be registered without
+either; Manager never launches it to check whether it works.
 
 **Configured only** means the host reports the registration without a service or
 port observation. An open port or running unit is evidence about that listener
 or unit, not a successful MCP handshake. **Inventory unavailable** means the
 machine did not report current data, not that its MCP servers stopped. This
 registry does not scan hosts, parse agent config files, connect to public MCP
-addresses, read secrets, list tools, or execute anything. IDs and agent names
-are fleet metadata, so don't use them to store secrets.
+addresses, read secrets, launch MCP servers, or list or invoke MCP tools. IDs
+and agent names are fleet metadata, so don't use them to store secrets.
 
 Update Manager and each enrolled helper before enabling MCP registrations.
 Machines without registrations continue to report their normal inventory.
