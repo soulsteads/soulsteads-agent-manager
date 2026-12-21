@@ -52,7 +52,7 @@ async fn preview(
     Extension(session): Extension<VaultSession>,
     Path(scope): Path<Scope>,
 ) -> Result<Json<PreviewReply>, Code> {
-    let binding = session.0.clone();
+    let binding = session.0;
     let Json(mut reply) = run(app.clone(), session, scope.clone(), Operation::Preview {}).await?;
     let review = if let Some(revision) = reply.revision.take() {
         let mut entries = app

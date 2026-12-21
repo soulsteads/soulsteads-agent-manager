@@ -304,13 +304,13 @@ fn publish(dir: &OwnedFd, bytes: &[Vec<u8>], recheck: impl FnOnce() -> Result<()
         File::from(rustix::io::dup(dir)?).sync_all()?;
         Ok(())
     })();
-    if result.is_err() {
-        if let Ok(staged) = directory(dir, &name) {
-            for (file, _) in FILES {
-                let _ = at::unlinkat(&staged, file, AtFlags::empty());
-            }
-            let _ = at::unlinkat(dir, name.as_str(), AtFlags::REMOVEDIR);
+    if result.is_err()
+        && let Ok(staged) = directory(dir, &name)
+    {
+        for (file, _) in FILES {
+            let _ = at::unlinkat(&staged, file, AtFlags::empty());
         }
+        let _ = at::unlinkat(dir, name.as_str(), AtFlags::REMOVEDIR);
     }
     result
 }
