@@ -1613,12 +1613,20 @@
       guide.dataset.node = node;
     }
     const machine = fleet.find((entry) => entry.id === node);
-    if (!machine) return;
+    const target = $("hermesInstallTarget");
+    const steps = $("hermesInstallSteps");
+    if (!machine) {
+      target.textContent = node
+        ? `Target: ${node}. Inventory unavailable. Check the host before making changes.`
+        : "Select a machine first.";
+      steps.hidden = true;
+      return;
+    }
     const connection = machine.vault_ssh ? "Vault-backed SSH" :
       machine.transport === "ssh" ? "SSH" : "Local";
-    $("hermesInstallTarget").textContent = `Target: ${machine.id} · ${connection}. ${machine.online
+    target.textContent = `Target: ${machine.id} · ${connection}. ${machine.online
       ? "Inventory available." : "Inventory unavailable. Check the host before making changes."}`;
-    $("hermesInstallSteps").hidden = false;
+    steps.hidden = false;
   }
   function syncDiscovery(node) {
     const panel = $("hermesDiscovery");

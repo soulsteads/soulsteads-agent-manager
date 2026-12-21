@@ -33,6 +33,11 @@ local='${join(root, "east.toml")}'
 [[machine]]
 id='offline'
 local='${join(root, "offline.toml")}'
+[[app]]
+node='east'
+resource='home'
+name='East fixture application'
+url='http://127.0.0.1:3420/chat'
 `);
     manager = spawn(resolve(process.env.MANAGER_BIN || "target/debug/soulsteads-agent-manager"), [
       "serve", root, "--port", "0",
@@ -69,6 +74,19 @@ local='${join(root, "offline.toml")}'
         "https://hermes-agent.nousresearch.com/");
       await page.getByLabel("Approved root", { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+      await page.route("**/api/fleet", (request) => request.fulfill({ status: 503 }));
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await page.waitForFunction(() => document.getElementById("time").textContent === "Inventory unavailable");
+      assert.equal(await machine.inputValue(), "east", "the existing app binding keeps the target selectable");
+      const problem = await guide.locator("#hermesInstallTarget").textContent();
+      assert.equal(problem, "Target: east. Inventory unavailable. Check the host before making changes.");
+      assert.equal(await guide.getByRole("link").count(), 0);
+
+      await page.unroute("**/api/fleet");
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await guide.getByText("Target: east · Local. Inventory available.", { exact: true }).waitFor();
+      assert.equal(await guide.getByRole("link", { name: "Official Hermes installer and docs" }).count(), 1);
 
       await machine.selectOption("offline");
       await summary.click();
