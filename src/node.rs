@@ -57,6 +57,7 @@ struct Resource {
     messaging_web_health: bool,
     #[serde(default)]
     hindsight_health: bool,
+    mcp_transport: Option<McpTransport>,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -73,6 +74,14 @@ pub enum Kind {
     Forge,
     Skillstore,
     Hindsight,
+    Mcp,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpTransport {
+    Stdio,
+    StreamableHttp,
+    Sse,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
@@ -138,6 +147,8 @@ pub struct Item {
     pub messaging_web_responded: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hindsight_ready: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_transport: Option<McpTransport>,
     pub revision: String,
     pub agents: Vec<String>,
 }
@@ -355,6 +366,7 @@ impl Resource {
             listening,
             messaging_web_responded: None,
             hindsight_ready: None,
+            mcp_transport: self.mcp_transport,
             revision: String::new(),
             agents: self.agents.clone(),
         };
@@ -643,7 +655,10 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
         ensure!(
             valid(&r.id)
                 && ids.insert(&r.id)
-                && (r.path.is_some() || r.unit.is_some() || r.port.is_some())
+                && (r.path.is_some()
+                    || r.unit.is_some()
+                    || r.port.is_some()
+                    || r.kind == Kind::Mcp)
                 && r.port != Some(0)
                 && r.path.as_ref().is_none_or(|p| p.is_absolute())
                 && r.agents.len() <= 32
@@ -658,6 +673,21 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
             !r.hindsight_health || r.kind == Kind::Hindsight && r.port.is_some(),
             "Hindsight health needs a hindsight resource and port"
         );
+        if r.kind == Kind::Mcp {
+            ensure!(
+                r.mcp_transport.is_some()
+                    && r.path.is_none()
+                    && r.cli.is_none()
+                    && !r.control
+                    && (r.mcp_transport != Some(McpTransport::Stdio) || r.port.is_none()),
+                "MCP registration needs a transport and permits only read-only observations"
+            );
+        } else {
+            ensure!(
+                r.mcp_transport.is_none(),
+                "MCP transport needs an MCP resource"
+            );
+        }
         if r.kind == Kind::Manager {
             ensure!(
                 r.port.is_some()

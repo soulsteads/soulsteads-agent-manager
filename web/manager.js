@@ -17,15 +17,17 @@
     "skillstore-rust": "Skillstore Rust beta",
     hermes: "Hermes",
     hindsight: "Hindsight",
+    mcp: "MCP server",
     openclaw: "OpenClaw",
   };
   const navSections = {
-    "Inventory": ["Overview", "Agents", "Machines", "Storage", "Containers", "Services", "Software", "Applications"],
+    "Inventory": ["Overview", "Agents", "Machines", "Storage", "Containers", "Services", "MCP Registry", "Software", "Applications"],
     "Runtimes": ["Hermes", "OpenClaw"],
     "Operations": ["Activity", "Vault", "Setup"],
   };
   const tabs = Object.values(navSections).flat();
-  const views = tabs.map((name) => name.toLowerCase());
+  const views = tabs.map((name) => name.toLowerCase().replaceAll(" ", "-"));
+  const mcpTransports = { stdio: "stdio", "streamable-http": "Streamable HTTP", sse: "SSE (legacy)" };
   const serviceStates = ["Running", "Stopped", "Failed", "Unavailable", "Other", "No unit"];
   const outcomes = ["pending", "unknown", "refused", "failed", "verified", "passed", "superseded", "complete"];
   const findings = {
@@ -289,7 +291,7 @@
     const url = new URL("/", location.origin);
     if (tab !== "Overview") url.searchParams.set("view", views[tabs.indexOf(tab)]);
     for (const [id, values, visible] of [
-      ["product", names, !runtimeViews[tab] && !["Machines", "Storage", "Containers", "Activity", "Vault", "Setup"].includes(tab)],
+      ["product", names, !runtimeViews[tab] && !["Machines", "Storage", "Containers", "Activity", "Vault", "Setup", "MCP Registry"].includes(tab)],
       ["finding", findings, tab === "Overview"],
     ]) {
       const value = $(id).value;
@@ -2318,7 +2320,7 @@
       : machineInspection ? inspectedMachine.id
         : [group, host].filter(Boolean).join(" / ") || "All machines";
     $("product").hidden =
-      !!runtimeViews[tab] || ["Machines", "Activity"].includes(tab);
+      !!runtimeViews[tab] || ["Machines", "Activity", "MCP Registry"].includes(tab);
     $("serviceState").hidden = tab !== "Services";
     $("finding").hidden = tab !== "Overview";
     $("outcome").hidden = tab !== "Activity";
@@ -2378,6 +2380,7 @@
       Agents: ["Agent", "Products", "Coverage", "Actions"],
       Machines: ["Machine", "State", "Inventory", "Actions"],
       Services: ["Service or resource", "Product", "Observation", "Actions"],
+      "MCP Registry": ["Server and machine", "Transport", "Observation", "Actions"],
       Applications: ["Application", "Binding", "", "Actions"],
     };
     function grid(cards, empty) {
@@ -2425,6 +2428,29 @@
         (!kind || kind === r.kind) &&
         match(m.id, m.group, r.id, hermesLabel(m, r), names[r.kind], r.kind, r.unit, ...r.agents),
     );
+    if (tab === "MCP Registry") {
+      out.append(text("Host-enrolled servers only. Service and port observations do not verify the MCP protocol."));
+      const entries = machines.flatMap((m) => {
+        if (!m.online) return match(m.id, m.group) ? [{ m }] : [];
+        return m.resources.filter((r) => r.kind === "mcp"
+          && match(m.id, m.group, r.id, r.unit, r.mcp_transport,
+            mcpTransports[r.mcp_transport], ...r.agents)).map((r) => ({ m, r }));
+      });
+      paginate(entries, (page) => grid(page.map(({ m, r }) => {
+        const chips = r ? observations(r) : [badge("Inventory unavailable", "warn")];
+        if (r && !chips.length) chips.push(badge("Configured only"));
+        return box("card inventory-row",
+          box("item-identity", el("h3", r?.id || m.id),
+            el("small", r ? [m.id, m.group].filter(Boolean).join(" · ")
+              : "MCP inventory unknown for this machine")),
+          box("item-kind", badge(r ? mcpTransports[r.mcp_transport] || "Unknown transport" : "Machine")),
+          box("item-observations", ...chips,
+            ...(r?.agents.length ? [el("small", "Agents: " + r.agents.join(", "))] : [])),
+          box("row controls", inspectMachineButton(m.id)),
+        );
+      })), q || group || host ? "No matching MCP servers reported." : "No MCP servers are enrolled.");
+      return;
+    }
     if (tab === "Overview") {
       const selectedFinding = $("finding").value;
       const offline = machines.filter((m) => !m.online);
@@ -2687,6 +2713,7 @@
     Containers: "M12 3l9 4.5v9L12 21l-9-4.5v-9zM3 7.5l9 4.5 9-4.5M12 12v9M7.5 5.25l9 4.5",
     Services: "M3 12h4l3-7 4 14 3-7h4",
     Applications: "M3 4h18v16H3zM3 8h18M6 6h1",
+    "MCP Registry": "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-7 7v3m-7-13h14",
     Software: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
     Hermes: "M3 5h7l3 4h8v10H3zM8 14h8",
     OpenClaw: "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",

@@ -430,3 +430,70 @@ fn assert_health_probe(
     assert_eq!(item[result_field], expected, "{info}");
     assert_eq!(item["actions"], json!([]));
 }
+
+#[test]
+fn mcp_registry_reports_only_explicit_transport_and_read_only_observations() {
+    use std::net::{Ipv4Addr, TcpListener};
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let policy = format!(
+        "id='east'\n[[resource]]\nid='search'\nkind='mcp'\nmcp_transport='streamable-http'\nport={port}\nagents=['atlas']\n\
+         [[resource]]\nid='notes'\nkind='mcp'\nmcp_transport='stdio'\n"
+    );
+    let req = json!({"op":"inventory","node":"east"});
+    let inventory = node(&policy, req.clone()).unwrap();
+    let entries = inventory["resources"].as_array().unwrap();
+    let http = entries.iter().find(|e| e["id"] == "search").unwrap();
+    let stdio = entries.iter().find(|e| e["id"] == "notes").unwrap();
+    assert_eq!(http["mcp_transport"], "streamable-http");
+    assert_eq!(http["agents"], json!(["atlas"]));
+    assert_eq!(http["listening"], true);
+    assert_eq!(stdio["mcp_transport"], "stdio");
+    assert!(stdio["listening"].is_null());
+    drop(listener);
+    let next = node(&policy, req).unwrap();
+    assert_eq!(
+        next["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "search")
+            .unwrap()["listening"],
+        false
+    );
+    for item in entries {
+        assert_eq!(item["actions"], json!([]));
+        assert_eq!(item["presence"], "unconfigured");
+    }
+    let act = json!({
+        "op":"act","node":"east","id":"search","action":"restart","revision":http["revision"],
+    });
+    let reply = node(&policy, act).unwrap();
+    assert_eq!(reply["outcome"], "refused");
+}
+
+#[test]
+fn mcp_registry_rejects_implicit_execution_and_credentials() {
+    let root = "id='east'\n[[resource]]\nid='server'\n";
+    for config in [
+        "kind='mcp'\n",
+        "kind='manager'\nport=9000\nmcp_transport='stdio'\n",
+        "kind='mcp'\nmcp_transport='bogus'\n",
+        "kind='mcp'\nmcp_transport='stdio'\nport=9000\n",
+        "kind='mcp'\nmcp_transport='stdio'\nunit='mock.service'\ncontrol=true\n",
+        "kind='mcp'\nmcp_transport='stdio'\ncli='/usr/bin/true'\n",
+        "kind='mcp'\nmcp_transport='stdio'\npath='/tmp/config.json'\n",
+        "kind='mcp'\nmcp_transport='streamable-http'\nurl='https://example.invalid/mcp?token=private'\n",
+        "kind='mcp'\nmcp_transport='stdio'\nenv={SECRET='private'}\n",
+    ] {
+        assert!(
+            node(
+                &format!("{root}{config}"),
+                json!({"op":"inventory","node":"east"})
+            )
+            .is_none(),
+            "{config}"
+        );
+    }
+}
