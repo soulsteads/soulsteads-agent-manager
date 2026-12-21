@@ -217,9 +217,16 @@ async fn install_confirm(
     .map_err(storage_error)?
 }
 type App = Arc<Manager>;
-async fn owner_status(State(app): State<App>) -> Result<Json<Value>, Code> {
+async fn owner_status(
+    State(app): State<App>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Value>, Code> {
     let setup = owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
-    Ok(Json(json!({"mode": setup})))
+    let mut result = json!({"mode": setup});
+    if let Some(token) = owner_token(&headers) {
+        result["session_active"] = json!(session_active(&app, token, setup));
+    }
+    Ok(Json(result))
 }
 
 fn owner_auth_slot(app: &App, throttle: bool) -> Result<tokio::sync::OwnedSemaphorePermit, Code> {
@@ -291,12 +298,35 @@ async fn owner_login(
     if !valid {
         return Err(Code::UNAUTHORIZED);
     }
+    issue_session(&app, owner::Setup::Account)
+}
+
+async fn legacy_login(
+    State(app): State<App>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<Value>, Code> {
+    if !legacy_bearer(&app, &headers) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    if owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)? != owner::Setup::Legacy {
+        return Err(Code::CONFLICT);
+    }
+    issue_session(&app, owner::Setup::Legacy)
+}
+
+fn issue_session(app: &App, mode: owner::Setup) -> Result<Json<Value>, Code> {
     let token = app
         .owner_sessions
         .lock()
         .map_err(|_| Code::SERVICE_UNAVAILABLE)?
-        .issue();
+        .issue(mode);
     Ok(Json(json!({"session": token})))
+}
+
+fn session_active(app: &App, token: &str, mode: owner::Setup) -> bool {
+    app.owner_sessions
+        .lock()
+        .is_ok_and(|sessions| sessions.active(token, mode))
 }
 
 async fn owner_logout(State(app): State<App>, headers: axum::http::HeaderMap) -> Code {
@@ -330,12 +360,14 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
     let path = req.uri().path();
     let owner_public = matches!(
         (req.method().as_str(), path),
-        ("GET", "/api/owner") | ("POST", "/api/owner/setup" | "/api/owner/login")
+        ("GET", "/api/owner")
+            | (
+                "POST",
+                "/api/owner/setup" | "/api/owner/login" | "/api/owner/legacy-login"
+            )
     );
     let owner_session = owner_token(h).is_some_and(|token| {
-        app.owner_sessions
-            .lock()
-            .is_ok_and(|sessions| sessions.active(token))
+        owner::setup(&app.root).is_ok_and(|mode| session_active(&app, token, mode))
     });
     let protected_write = !matches!(req.method().as_str(), "GET" | "HEAD")
         && (owner_session
@@ -720,6 +752,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .route("/api/owner", get(owner_status))
         .route("/api/owner/setup", post(owner_setup))
         .route("/api/owner/login", post(owner_login))
+        .route("/api/owner/legacy-login", post(legacy_login))
         .route("/api/owner/logout", post(owner_logout))
         .layer(DefaultBodyLimit::max(4096));
     let router = Router::new()

@@ -51,7 +51,7 @@ async function main() {
     const errors = [];
     const writes = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    page.on("request", (r) => { if (r.method() === "POST") writes.push(r.url()); });
+    page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname !== "/api/owner/legacy-login") writes.push(r.url()); });
     const button = (name) => page.getByRole("button", { name, exact: true });
     async function openHermes() {
       const menu = button("Menu");
@@ -147,7 +147,7 @@ async function main() {
     await panel.getByText("This profile no longer has an available addition.", { exact: false }).waitFor();
     assert.equal(await panel.getByLabel("Policy addition").count(), 0);
     await page.reload();
-    await signIn();
+    await page.locator("#shell").waitFor({ state: "visible" });
     await machine.selectOption(remote);
     await option("Shared Ω Name (atlas) · Registered").waitFor({ state: "attached" });
     await choose().selectOption("atlas");
@@ -584,7 +584,7 @@ state = ${JSON.stringify(file("skillstore-owner/receipts"))}`);
       assert.doesNotMatch(unitBody, /SKILLSTORE_TOKEN|Authorization/);
       assert(!fs.existsSync(path.join(ownersConfig, "systemd/user/default.target.wants/soulsteads-agent-skillstore.service")));
       await page.reload();
-      await signIn();
+      await page.locator("#shell").waitFor({ state: "visible" });
       const activityMenu = button("Menu");
       if (await activityMenu.isVisible() && await activityMenu.getAttribute("aria-expanded") === "false") await activityMenu.press("Enter");
       await button("Activity").press("Enter");

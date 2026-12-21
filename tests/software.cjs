@@ -60,7 +60,7 @@ local='${join(root, "offline.toml")}'
       const writes = [], external = [], errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("request", (request) => {
-        if (request.method() === "POST") writes.push(request.url());
+        if (request.method() === "POST" && new URL(request.url()).pathname !== "/api/owner/legacy-login") writes.push(request.url());
         if (!request.url().startsWith(url)) external.push(request.url());
       });
       await page.goto(url + "/?view=software");

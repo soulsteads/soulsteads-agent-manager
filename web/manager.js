@@ -359,6 +359,7 @@
     $(id)?.focus();
   }
   function logout(message = "") {
+    rememberSession("");
     closeBackup();
     const locked = lockVaultSession(key, activeVaultSession());
     if (key.startsWith("owner.")) {
@@ -575,7 +576,7 @@
     $("signin-submit").disabled = value;
     for (const e of document.querySelectorAll(".action")) e.disabled = value;
   }
-  async function refresh(message = "") {
+  async function refresh(message = "", restoring = false) {
     if (busy || !key) return;
     const current = session;
     const vaultToken = activeVaultSession();
@@ -619,8 +620,14 @@
     await Promise.all(endpoints.map(refreshSource));
     if (session !== current) return;
     if ($("shell").hidden) {
-      logout("Manager unavailable.");
-      return;
+      if (!restoring) {
+        logout("Manager unavailable.");
+        return;
+      }
+      $("login").hidden = true;
+      $("shell").hidden = false;
+      publishRefresh("Manager unavailable. Refresh to try again.");
+      focusContent();
     }
     lock(false);
     return request === fleetRead && vaultToken === activeVaultSession() ? refreshedFleet : null;
@@ -2831,7 +2838,38 @@
     showAuth("account");
     $("owner-password").focus();
   };
-  const authReady = ownerRequest("").then(result => showAuth(result.mode)).catch(() => {
+  const sessionKey = "manager-session";
+  const opaqueSession = value => typeof value === "string" && /^owner\.[a-f0-9]{64}$/.test(value);
+  function savedSession() {
+    try {
+      const stored = sessionStorage.getItem(sessionKey);
+      if (opaqueSession(stored)) return stored;
+      if (stored !== null) sessionStorage.removeItem(sessionKey);
+    } catch { /* Session storage can be unavailable. */ }
+    return "";
+  }
+  function rememberSession(token) {
+    try {
+      if (opaqueSession(token)) sessionStorage.setItem(sessionKey, token);
+      else sessionStorage.removeItem(sessionKey);
+    } catch { /* In-memory access remains available. */ }
+  }
+  function beginSession(token, restoring = false) {
+    if (!opaqueSession(token)) throw new Error("Invalid session");
+    key = token;
+    rememberSession(token);
+    session++;
+    restoreRoute(history.state);
+    $("problem").classList.remove("error");
+    $("problem").textContent = "Connecting…";
+    void refresh("", restoring);
+  }
+  const restored = savedSession();
+  const authReady = ownerRequest("", null, restored).then(result => {
+    showAuth(result.mode);
+    if (restored && result.session_active === true) beginSession(restored, true);
+    else if (restored) logout("Your session ended. Sign in again.");
+  }).catch(() => {
     showAuth("unavailable");
     $("problem").textContent = "Could not check the Manager sign-in mode. Reload to try again.";
   });
@@ -2841,52 +2879,51 @@
     const typedKey = $("key").value.trim();
     await authReady;
     if (busy) return;
-    if (authMode === "legacy") {
-      if (!typedKey) return;
-      key = typedKey;
-    } else {
-      const setup = authMode === "required" || authMode === "enroll";
-      if (!setup && authMode !== "account") return;
-      const username = $("owner-username").value.trim();
-      const password = $("owner-password").value;
-      const generate = setup && $("owner-generate").checked;
-      $("key").value = "";
-      $("owner-password").value = "";
-      lock(true);
-      try {
-        const result = await ownerRequest(setup ? "setup" : "login",
+    const legacy = authMode === "legacy";
+    const setup = authMode === "required" || authMode === "enroll";
+    if ((legacy || setup) && !typedKey) return;
+    if (!legacy && !setup && authMode !== "account") return;
+    const username = $("owner-username").value.trim();
+    const password = $("owner-password").value;
+    const generate = setup && $("owner-generate").checked;
+    $("key").value = "";
+    $("owner-password").value = "";
+    lock(true);
+    let token;
+    try {
+      const result = legacy
+        ? await ownerRequest("legacy-login", {}, typedKey)
+        : await ownerRequest(setup ? "setup" : "login",
           generate ? { username, generate } : { username, password }, setup ? typedKey : "");
-        if (setup) {
-          showAuth("account");
-          if (result.generated_password) {
-            $("password-field").hidden = true;
-            $("owner-password").required = false;
-            $("generated-field").hidden = false;
-            $("generated-password").value = result.generated_password;
-            $("signin-submit").hidden = true;
-            $("generated-password").select();
-          } else $("owner-password").focus();
-          $("problem").textContent = "Account created. Sign in with your username and password.";
-          return;
-        }
-        key = result.session;
-      } catch (error) {
-        if (error.message === "409") showAuth("account");
-        $("problem").textContent = error.message === "429"
-          ? "Please wait a moment and try again."
+      if (setup) {
+        showAuth("account");
+        if (result.generated_password) {
+          $("password-field").hidden = true;
+          $("owner-password").required = false;
+          $("generated-field").hidden = false;
+          $("generated-password").value = result.generated_password;
+          $("signin-submit").hidden = true;
+          $("generated-password").select();
+        } else $("owner-password").focus();
+        $("problem").textContent = "Account created. Sign in with your username and password.";
+        return;
+      }
+      if (!opaqueSession(result.session)) throw new Error("Invalid session");
+      token = result.session;
+    } catch (error) {
+      if (error.message === "409") showAuth("account");
+      if (legacy && error.message === "401") logout("Access key not accepted.");
+      else $("problem").textContent = error.message === "429"
+        ? "Please wait a moment and try again."
+        : error.message === "409"
+          ? "Sign in with your username and password."
           : setup
             ? "Account setup did not complete. Check the setup key and use a valid username and a password of at least 15 characters."
-            : "Username or password not accepted.";
-        return;
-      } finally {
-        lock(false);
-      }
+            : legacy ? "Could not sign in. Try again." : "Username or password not accepted.";
+      return;
+    } finally {
+      lock(false);
     }
-    $("key").value = "";
-    session++;
-    restoreRoute(history.state);
-    $("problem").classList.remove("error");
-    $("problem").textContent = "Connecting…";
-    refresh();
+    beginSession(token);
   };
 })();

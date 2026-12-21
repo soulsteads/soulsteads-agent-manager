@@ -40,10 +40,11 @@ async function fixture(t, handlePost) {
   const assets = new Map([["/", "index.html"], ...[
     "mark.svg", "style.css", "storage.css", "containers.css", "vault.css", "skillstore-backup.css",
     "storage.js", "containers.js", "setup.js", "vault.js", "skillstore-backup.js", "manager.js",
-    "vault-provider.css", "vault-provider.js",
+    "vault-provider.css", "vault-provider.js", "software.js",
   ].map((name) => ["/" + name, name])]);
   const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml" };
   const posts = [], reads = [], failures = [], records = new Map(), history = [];
+  const session = "owner." + "a".repeat(64);
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://127.0.0.1");
@@ -53,7 +54,13 @@ async function fixture(t, handlePost) {
         res.setHeader("Content-Type", types[path.extname(asset)]);
         return res.end(await readFile(path.join(web, asset)));
       }
-      assert.equal(req.headers.authorization, "Bearer " + fixtureKey);
+      if (req.method === "GET" && pathname === "/api/owner")
+        return json(res, { mode: "legacy", session_active: req.headers.authorization === "Bearer " + session });
+      if (req.method === "POST" && pathname === "/api/owner/legacy-login") {
+        assert.equal(req.headers.authorization, "Bearer " + fixtureKey);
+        return json(res, { session });
+      }
+      assert.equal(req.headers.authorization, "Bearer " + session);
       if (req.method === "GET") {
         if (pathname === "/api/fleet") return json(res, [{ id: scope.node, online: true, transport: "local", resources: [] }]);
         if (pathname === "/api/apps") return json(res, []);
@@ -156,7 +163,7 @@ test("a lost initial acknowledgement retains the exact Hermes receipt before dis
   assert.deepEqual(query(page.url()), expected);
 
   await page.reload();
-  await signIn(page);
+  await page.locator("#shell").waitFor({ state: "visible" });
   await waitForUnconfirmed(view);
   assert.equal(await button(page, "Hermes").getAttribute("aria-current"), "page");
   assert.deepEqual(query(page.url()), expected, "receipt-absent without a refused POST must not clear the route");
@@ -231,7 +238,7 @@ test("an Activity receipt stays on the same ticket through reload and explicit r
 
   history.length = 0;
   await page.reload();
-  await signIn(page);
+  await page.locator("#shell").waitFor({ state: "visible" });
   await button(view, "Review same selection again").click();
   await button(view, "Review private backup").click();
   await button(view.getByRole("dialog"), "Save private backup").click();

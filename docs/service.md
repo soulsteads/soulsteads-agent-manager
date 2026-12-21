@@ -61,14 +61,23 @@ the service directory:
 The CLI prompts for a username and masks password entry. To generate a
 password instead, add `--generate`. This command creates the first account
 only; password reset and rotation are not yet provided. Keep the password in
-a password manager. The owner record contains a salted Argon2id hash, not
-the password. Browser sessions expire after eight hours, after sign-out,
-or if Manager restarts; the console holds its session token in page memory,
-not browser storage.
+a password manager. The owner record contains a salted Argon2id hash.
 
-Older installations keep their current sign-in until you choose **Create an
-owner account**. Automation that uses the existing key from a trusted
-non-browser API client is unchanged; it still has full Manager access.
+The browser keeps only an opaque session token in session storage for the
+current Manager origin and tab. Refresh restores the session while it is
+valid. The eight-hour limit starts at sign-in and refresh does not extend
+it. Sign-out revokes the token, and restarting Manager invalidates existing
+sessions. A separately opened tab needs its own sign-in. Browser tab
+duplication or an opener can copy session storage, so use Sign out when
+leaving a shared browser. When session storage is disabled, the console
+works until refresh. Refresh still clears the separate Vault unlock.
+
+Older installations keep their access-key sign-in until you choose **Create
+an owner account**. Manager exchanges the key for the same type of temporary
+browser token and invalidates those key-based browser sessions when the
+account is created. The console does not store the API key, password or
+Vault credentials in browser storage. Trusted non-browser API access using
+the existing key is unchanged.
 Keep the key on the host, not in a URL, argument, chat, or ticket. On a remote
 server use a private SSH tunnel with the same loopback port on each end.
 Manager does not offer public exposure or self-registration.

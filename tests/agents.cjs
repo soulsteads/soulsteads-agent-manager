@@ -303,12 +303,6 @@ async function withFleet(run, { scale = false, messagingBin = null } = {}) {
       messagingKey,
       write,
       validatePolicy: (node) => execFileSync(bin, ["check-policy", node, path.join(root, node + ".toml")], { encoding: "utf8" }),
-      signIn: async () => {
-        await page.getByLabel("Access key").fill(key);
-        await click("Sign in");
-        await page.locator("#shell").waitFor();
-        await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
-      },
     });
     assert.deepEqual(errors, [], "uncaught page errors");
   } finally {
@@ -592,7 +586,7 @@ test(
   "Inventory triage pages across reporting hosts and keeps approved routes across Back and reload",
   { timeout: 30000 },
   async () => {
-    await withFleet(async ({ page, click, showFilters, content, heading, noOverflow, signIn, read }) => {
+    await withFleet(async ({ page, click, showFilters, content, heading, noOverflow, read }) => {
       await page.setViewportSize({ width: 320, height: 740 });
       await content.getByText("1–36 of 87", { exact: true }).waitFor();
       assert.equal(await content.locator(".card").count(), 36);
@@ -625,7 +619,7 @@ test(
         (button) => button === document.activeElement,
       ), true);
       await page.reload();
-      await signIn();
+      await page.locator("#shell").waitFor({ state: "visible" });
       await heading("Agents").waitFor();
       assert.equal(await query.inputValue(), "");
       assert.deepEqual(await read("history"), []);
@@ -866,7 +860,7 @@ test(
   "Hermes manual setup and selected-machine discovery append to existing policies and read back names",
   { timeout: 40000 },
   async () => {
-    await withFleet(async ({ page, click, content, read, noOverflow, signIn, fixtureRoot, write, validatePolicy }) => {
+    await withFleet(async ({ page, click, content, read, noOverflow, fixtureRoot, write, validatePolicy }) => {
       const makeProfile = (dir, name) => {
         fs.mkdirSync(path.join(fixtureRoot, dir), { recursive: true });
         write(dir + "/config.yaml", "agent:\n  name: ForbiddenConfigName\n");
@@ -932,7 +926,7 @@ test(
       assert.doesNotMatch(addition, /unit|control|Never Discover Me|ForbiddenConfigName/);
       add("east", addition);
       await page.reload();
-      await signIn();
+      await page.locator("#shell").waitFor({ state: "visible" });
       await machine.selectOption("east");
       await options().getByRole("option", { name: "Shared Ω Name (atlas) · Registered" }).waitFor({ state: "attached" });
       await options().selectOption("atlas");

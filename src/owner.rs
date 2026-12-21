@@ -25,7 +25,7 @@ pub(crate) struct Account {
     hash: String,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Setup {
     Legacy,
@@ -161,17 +161,18 @@ pub(crate) fn verify(root: &Path, username: &str, password: &str) -> Result<bool
 }
 
 #[derive(Default)]
-pub(crate) struct Sessions(std::collections::HashMap<String, Instant>);
+pub(crate) struct Sessions(std::collections::HashMap<String, (Instant, Setup)>);
 
 impl Sessions {
-    pub(crate) fn issue(&mut self) -> String {
+    pub(crate) fn issue(&mut self, mode: Setup) -> String {
+        debug_assert!(matches!(mode, Setup::Account | Setup::Legacy));
         let now = Instant::now();
-        self.0.retain(|_, expiry| *expiry > now);
+        self.0.retain(|_, (expiry, _)| *expiry > now);
         if self.0.len() >= 32
             && let Some(oldest) = self
                 .0
                 .iter()
-                .min_by_key(|(_, expiry)| *expiry)
+                .min_by_key(|(_, (expiry, _))| *expiry)
                 .map(|(key, _)| key.clone())
         {
             self.0.remove(&oldest);
@@ -181,13 +182,13 @@ impl Sessions {
             Uuid::new_v4().simple(),
             Uuid::new_v4().simple()
         );
-        self.0.insert(token.clone(), now + TTL);
+        self.0.insert(token.clone(), (now + TTL, mode));
         token
     }
-    pub(crate) fn active(&self, token: &str) -> bool {
+    pub(crate) fn active(&self, token: &str, mode: Setup) -> bool {
         self.0
             .get(token)
-            .is_some_and(|expiry| *expiry > Instant::now())
+            .is_some_and(|(expiry, issued_mode)| *issued_mode == mode && *expiry > Instant::now())
     }
     pub(crate) fn revoke(&mut self, token: &str) {
         self.0.remove(token);
@@ -225,14 +226,27 @@ mod tests {
     }
 
     #[test]
+    fn sessions_keep_their_sign_in_mode_and_absolute_deadline() {
+        let mut sessions = Sessions::default();
+        let legacy = sessions.issue(Setup::Legacy);
+        let expiry = sessions.0[&legacy].0;
+        assert!(sessions.active(&legacy, Setup::Legacy));
+        assert!(!sessions.active(&legacy, Setup::Account));
+        assert!(!sessions.active(&legacy, Setup::Required));
+        assert_eq!(sessions.0[&legacy].0, expiry);
+        sessions.0.get_mut(&legacy).unwrap().0 = Instant::now();
+        assert!(!sessions.active(&legacy, Setup::Legacy));
+    }
+
+    #[test]
     fn sessions_can_be_revoked_and_the_live_set_is_bounded() {
         let mut sessions = Sessions::default();
-        let first = sessions.issue();
-        assert!(sessions.active(&first));
+        let first = sessions.issue(Setup::Account);
+        assert!(sessions.active(&first, Setup::Account));
         sessions.revoke(&first);
-        assert!(!sessions.active(&first));
+        assert!(!sessions.active(&first, Setup::Account));
         for _ in 0..40 {
-            sessions.issue();
+            sessions.issue(Setup::Account);
         }
         assert_eq!(sessions.0.len(), 32);
     }

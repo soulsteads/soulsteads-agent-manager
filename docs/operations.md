@@ -383,6 +383,10 @@ For the read-only Chromium service test, set `HERMES_UNIT` and `SOULSTEADS_UNIT`
 
 `tests/install.py` uses an isolated home and substitutes for the OS service managers. It runs the real Manager binary on loopback from both generated service definitions, checks authenticated inventory access and repeat-install refusal, and does not load jobs into your session. By default it uses the debug build above; `MANAGER_BIN` can point to an absolute path for another compatible build. The [CI workflow](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml) runs the native checks on Linux and macOS.
 
+Run `CHROMIUM=/path/to/chrome MANAGER_BIN=/path/to/soulsteads-agent-manager node tests/session-refresh.cjs`
+with Playwright available to exercise owner and legacy sign-in in a sandboxed Chromium.
+The fixture covers refresh, temporary inventory outages, Vault locking, logout and session invalidation.
+
 With Playwright available to Node and Chromium installed, set `CHROMIUM`, `MANAGER_BIN`, `MESSAGING_BIN` and `ACP_BIN` to absolute executable paths, then `node tests/browser.cjs`. Use Messaging's `soulsteads-messaging` and `acp-fixture` binaries from the same checkout (`cargo build --locked --no-default-features --bin soulsteads-messaging --bin acp-fixture`). This exercises the real browser chat and WebSocket against a disposable test backend, not a live agent. Run from a private scratch working directory on Linux for browser temporary files.
 
 Run `node tests/restart-follow-up.cjs` with Playwright and the built Manager to check the restart confirmation and follow-up at desktop and mobile widths. Set `MANAGER_BIN` if not using the debug build; optionally set `CHROMIUM_BIN` to a local Chromium. Test responses are simulated; no systemd unit is touched.

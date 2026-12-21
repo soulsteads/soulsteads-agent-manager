@@ -29,7 +29,7 @@ async function run([width,height]) {
   const writes = [];
   page.on("pageerror", error => problems.push(error.message));
   page.on("request", request => {
-    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+    if (request.method() === "POST" && new URL(request.url()).pathname !== "/api/owner/legacy-login") writes.push(new URL(request.url()).pathname);
   });
   const button = (name) => page.getByRole("button", {name, exact:true});
   const heading = (name) => page.getByRole("heading", {name, exact:true});
@@ -301,7 +301,7 @@ async function firstVisit() {
   const page = await browser.newPage({ viewport: {width:320,height:740} });
   const posted = [];
   page.on("request", request => {
-    if (request.method() === "POST") posted.push(new URL(request.url()).pathname);
+    if (request.method() === "POST" && new URL(request.url()).pathname !== "/api/owner/legacy-login") posted.push(new URL(request.url()).pathname);
   });
   const button = name => page.getByRole("button", {name,exact:true});
   await page.goto(origin);

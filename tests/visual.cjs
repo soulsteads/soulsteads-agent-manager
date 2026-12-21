@@ -108,7 +108,7 @@ async function journey(context, origin, width, height) {
   page.on("pageerror", (error) => errors.push(String(error)));
   await context.route("**/*", (route) => {
     const request = route.request();
-    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+    if (request.method() === "POST" && new URL(request.url()).pathname !== "/api/owner/legacy-login") posts.push(new URL(request.url()).pathname);
     return new URL(request.url()).origin === origin ? route.continue() : route.abort();
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -328,7 +328,7 @@ async function journey(context, origin, width, height) {
   if (await menu.isVisible()) await menu.press("Enter");
   await button("Sign out").press("Enter");
   assert(await focus(key));
-  assert.deepEqual(posts, []);
+  assert.deepEqual(posts, baseline ? [] : ["/api/owner/logout"]);
   assert.deepEqual(errors, []);
 }
 

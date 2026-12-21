@@ -53,7 +53,7 @@ url='http://127.0.0.1:3420/chat'
       const writes = [], external = [], errors = [];
       page.on("pageerror", error => errors.push(error.message));
       page.on("request", request => {
-        if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+        if (request.method() === "POST" && new URL(request.url()).pathname !== "/api/owner/legacy-login") writes.push(new URL(request.url()).pathname);
         if (new URL(request.url()).origin !== url) external.push(request.url());
       });
       await page.goto(url + "/?view=hermes");
