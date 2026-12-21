@@ -96,6 +96,22 @@
             <h2>Discover Hermes profiles</h2>
             <button id="manualHermes" type="button">Add profile manually</button>
           </div>
+          <details id="hermesInstall" class="card">
+            <summary>Install or update Hermes on this machine</summary>
+            <p id="hermesInstallTarget">Select a machine first.</p>
+            <div id="hermesInstallSteps" hidden>
+              <p>These steps are for the account that will own Hermes on the selected machine. Manager does not run the installer or updater over its restricted SSH connection.</p>
+              <ol>
+                <li>Check whether Hermes is already installed. Use <code>hermes --version</code> in the owner’s terminal.</li>
+                <li>For a new install, follow the official Hermes instructions for that host. For an existing install, follow the update instructions for that installation method and back up the profiles and service configuration first.</li>
+                <li>Complete provider and gateway setup privately on the host. Do not enter model keys, chat credentials, or a provider sign-in here.</li>
+                <li>Return here and refresh. If discovery is not enabled, approve the Hermes parent root on the host or choose <strong>Add profile manually</strong>.</li>
+              </ol>
+              <p><a href="https://hermes-agent.nousresearch.com/" target="_blank" rel="noopener noreferrer">Official Hermes installer and docs</a> ·
+                <a href="https://github.com/NousResearch/hermes-agent/releases" target="_blank" rel="noopener noreferrer">Hermes release notes</a></p>
+              <p>Manager currently controls only explicitly granted Linux user services. A Hermes installation on another platform does not automatically make its gateway manageable here.</p>
+            </div>
+          </details>
           <div id="discoveryResults"></div>
         </section>
         <div id="content" tabindex="-1"></div>

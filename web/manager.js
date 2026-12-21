@@ -382,6 +382,7 @@
     expand("menu", false);
     expand("filterToggle", false);
     $("hermesDiscovery").hidden = true;
+    resetHermesInstall();
     $("confirm").close();
     $("workspace").close();
     $("frame").replaceChildren();
@@ -1598,6 +1599,27 @@
     panel.append(box("discovery-workspace", box("discovery-selector", fields, results), review));
     fill();
   }
+  function resetHermesInstall() {
+    const guide = $("hermesInstall");
+    guide.open = false;
+    delete guide.dataset.node;
+    $("hermesInstallTarget").textContent = "Select a machine first.";
+    $("hermesInstallSteps").hidden = true;
+  }
+  function showHermesInstallTarget(node) {
+    const guide = $("hermesInstall");
+    if (guide.dataset.node !== node) {
+      resetHermesInstall();
+      guide.dataset.node = node;
+    }
+    const machine = fleet.find((entry) => entry.id === node);
+    if (!machine) return;
+    const connection = machine.vault_ssh ? "Vault-backed SSH" :
+      machine.transport === "ssh" ? "SSH" : "Local";
+    $("hermesInstallTarget").textContent = `Target: ${machine.id} · ${connection}. ${machine.online
+      ? "Inventory available." : "Inventory unavailable. Check the host before making changes."}`;
+    $("hermesInstallSteps").hidden = false;
+  }
   function syncDiscovery(node) {
     const panel = $("hermesDiscovery");
     if (tab !== "Hermes") {
@@ -1606,6 +1628,7 @@
     }
     const previous = panel.hidden;
     panel.hidden = false;
+    showHermesInstallTarget(node);
     if (!node) discovery = null;
     if (node && discovery?.node !== node) startDiscovery(node);
     else if (previous || panel.dataset.node !== node) renderDiscovery(node);

@@ -70,7 +70,9 @@ The command does not bind a port, create an activity database, run native checks
 
 ### Hermes across machines
 
-Open **Hermes** and select a machine. Manager automatically asks that machine's existing helper to report eligible profiles from approved Hermes roots. A machine with no approved roots shows **Enable discovery on this machine**. You can use **Add profile manually** even when discovery is off.
+Open **Hermes** and select a machine. Use **Install or update Hermes on this machine** for the host-owner checklist, including when the profile has not been enrolled yet. Manager does not run upstream installers, provision runtime dependencies, or dispatch shell commands over the Vault key. See [Hermes installation and rollout](hermes-install.md).
+
+Manager automatically asks that machine's existing helper to report eligible profiles from approved Hermes roots. A machine with no approved roots shows **Enable discovery on this machine**. You can use **Add profile manually** even when discovery is off.
 
 On the machine that owns Hermes, append an approved parent root to the existing helper policy. For an SSH machine, change the policy on the remote machine that the existing pinned SSH alias and forced helper command already reach. Give that account read access only to the roots it should report. A new console can still read ordinary inventory from older helpers. Install a discovery-capable helper before adding the new policy keys. No additional SSH access, gateway control, or profile startup is needed.
 
