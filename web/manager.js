@@ -1187,6 +1187,17 @@
       b.disabled = busy;
       controls.append(b);
     }
+    if (tab === "Services" && !r.actions.some((action) => ["start", "stop", "restart"].includes(action))) {
+      const state = serviceState(r);
+      const reason = state === "No unit"
+        ? "No user service registered."
+        : state === "Unavailable"
+          ? "The helper could not observe this user service. Check the unit and refresh."
+          : state === "Other"
+            ? "Systemd has not confirmed a running or stopped service. Refresh before acting."
+            : "Service control was not offered by this machine. Check the node policy.";
+      controls.append(el("small", reason));
+    }
     if (!controls.childElementCount)
       controls.append(el("small", "Observation only"));
     if (tab === "Overview" || (tab === "Hermes" && r.presence !== "unconfigured") ||
@@ -2697,7 +2708,13 @@
         text(
           "Last check · Counts reflect matching units before state filtering. Refresh for current uptime. Running does not confirm application health.",
         ),
+        text("Use Restart on a running service to see which registered agents may be affected before confirming."),
       );
+      const serviceHelp = el("a", "Set up service controls");
+      serviceHelp.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/operations.md#service-status-and-control";
+      serviceHelp.target = "_blank";
+      serviceHelp.rel = "noopener noreferrer";
+      out.append(serviceHelp);
       for (const m of machines.filter((m) => !m.online))
         out.append(
           box(

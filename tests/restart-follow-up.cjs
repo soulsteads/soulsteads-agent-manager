@@ -20,7 +20,9 @@ const before = {
 const after = { ...before, service: { ...before.service, pid: 101, invocation: "b".repeat(32) } };
 const profile = { ...base, id: "atlas-home", kind: "home", presence: "present", agents: ["atlas"] };
 const unrelated = { ...base, id: "unrelated-profile", kind: "hermes", presence: "present", agents: ["other"] };
-const machine = (resources) => [{ id: "lab", group: "demo", online: true, resources }];
+const noControl = { ...before, id: "read-only-chat", unit: "read-only-chat.service", actions: ["check"], agents: [] };
+const noObservation = { ...noControl, id: "unavailable-chat", unit: "unavailable-chat.service", service: null, actions: [] };
+const machine = (resources) => [{ id: "lab", group: "demo", online: true, resources: [...resources, noControl, noObservation] }];
 
 async function exercise(browser, url, key, width) {
   const page = await browser.newPage({ viewport: { width, height: 850 } });
@@ -49,6 +51,16 @@ async function exercise(browser, url, key, width) {
   await page.getByLabel("Access key").fill(key);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Sign in").click();
+  if (await page.locator("#menu").isVisible()) await page.locator("#menu").click();
+  await button("Services").click();
+  await page.getByRole("link", { name: "Set up service controls" }).waitFor();
+  const card = (id) => page.locator(".inventory-row").filter({
+    has: page.getByRole("heading", { name: id, exact: true }),
+  });
+  await card("read-only-chat").getByText("Service control was not offered by this machine. Check the node policy.").waitFor();
+  await card("unavailable-chat").getByText("The helper could not observe this user service. Check the unit and refresh.").waitFor();
+  assert.equal(await card("read-only-chat").getByRole("button", { name: "Restart", exact: true }).count(), 0);
+  assert.equal(await card("unavailable-chat").getByRole("button", { name: "Restart", exact: true }).count(), 0);
   const panel = page.getByRole("region", { name: "Restart follow-up" });
   const dialog = page.getByRole("dialog");
   const restart = () => button("Restart").click();

@@ -178,6 +178,8 @@ kind = "workboard"
 unit = "soulsteads-workboard.service"
 ```
 
+In **Services**, pick a machine and filter by **Running** to find its running registered units. Select **Restart** on the service you intend to interrupt, read the impact, then confirm. If a running service says control was not offered, check the owning helper's policy and refresh Manager after correcting it. If the helper could not observe the unit, confirm the canonical unit and the service owner's systemd user session on that machine before changing grants.
+
 Register a shared gateway once with all affected profiles. Do not add a second entry if the planner already included it. Nothing is automatically enrolled or enabled. To allow changes, follow the [node policy precautions](#node-helper) and explicitly grant `control = true` for each intended daemon. The UI offers Start for inactive or failed units without a main PID, or Stop and Restart for confirmed running units. Check affected agents and child processes before confirming. Refresh after an uncertain outcome; do not retry blindly. A unit restart does not guarantee that sessions or connections recovered.
 
 ### Install and manage Skillstore
