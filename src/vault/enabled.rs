@@ -142,14 +142,14 @@ pub(crate) enum Command {
 
 #[derive(Serialize)]
 pub(crate) struct Record {
-    id: String,
+    pub(crate) id: String,
     revision: String,
-    kind: Kind,
-    label: String,
+    pub(crate) kind: Kind,
+    pub(crate) label: String,
     updated_ms: i64,
     fingerprint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<ProviderSource>,
+    pub(crate) source: Option<ProviderSource>,
 }
 
 #[derive(Serialize)]
@@ -345,6 +345,7 @@ impl Vault {
             }),
             records: Vec::new(),
             targets: Vec::new(),
+            dashboard_sign_ins: Vec::new(),
             session: None,
             providers: Vec::new(),
             review: None,

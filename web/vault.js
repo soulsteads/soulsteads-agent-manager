@@ -618,7 +618,32 @@ function createManagerVault(section, {api, refreshFleet}) {
       snapshot.targets.length
         ? block("div", "vault-list", ...snapshot.targets.map(target => targetCard(target, records, keys)))
         : el("p", "No machines are configured for vault-backed SSH.", "vault-empty"));
-    return block("div", "vault-inventory", credentials, targets);
+    const dashboardStates = {
+      manual: "Manual sign-in. No Vault launch is configured.",
+      socket_required: "Setup incomplete. Configure the app’s private launch socket.",
+      direct_console_required: "Manual sign-in here. Use the direct local Manager console.",
+      credential_linked: "Credential linked. The app verifies it when opened.",
+      import_linked: "Provider import linked. Vault and the app verify it when opened.",
+      wrong_credential_type: "Wrong credential type. Link an API secret for this app.",
+      missing_credential: "Credential missing. Save the app’s dashboard key and link its Vault entry.",
+    };
+    const dashboardCards = (snapshot.dashboard_sign_ins || []).map(binding =>
+      block("article", "vault-card",
+        el("h3", binding.name),
+        block("dl", "vault-facts", note("Machine", binding.machine),
+          ...(binding.credential_label ? [note("Vault credential", binding.credential_label)] : [])),
+        el("p", dashboardStates[binding.state] || "Sign-in status unavailable.", "vault-hint")));
+    const guide = el("a", "Dashboard sign-in setup");
+    guide.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/vault.md#open-model-router-already-signed-in";
+    guide.target = "_blank";
+    guide.rel = "noopener noreferrer";
+    const dashboards = block("section", "vault-group",
+      block("header", "vault-section-header", block("div", "", el("h2", "Dashboard sign-ins"),
+        el("p", "Vault keys are not imported automatically. Link only the key and destination you trust.")), guide),
+      dashboardCards.length
+        ? block("div", "vault-list", ...dashboardCards)
+        : el("p", "No dashboards are registered.", "vault-empty"));
+    return block("div", "vault-inventory", credentials, dashboards, targets);
   }
 
   function accessForm(setup) {
@@ -670,7 +695,7 @@ function createManagerVault(section, {api, refreshFleet}) {
     if (!providerHost.hidden) providerUi.show(snapshot);
     else providerUi?.leave();
     if (status !== "unlocked") expiry.textContent = "";
-    const signature = JSON.stringify([status, snapshot?.records, snapshot?.targets,
+    const signature = JSON.stringify([status, snapshot?.records, snapshot?.targets, snapshot?.dashboard_sign_ins,
       snapshot?.providers?.map(({id, label}) => [id, label])]);
     if (screenKey !== signature) {
       screenKey = signature;

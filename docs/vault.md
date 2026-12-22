@@ -54,6 +54,14 @@ browser navigation.
 
 ## Open a companion app already signed in
 
+After unlocking, **Vault → Dashboard sign-ins** shows registered dashboards, the
+label of a linked credential, and what is missing. “Credential linked” only
+means the entry exists; it does not mean the service has accepted its key.
+A registered dashboard does not import, discover or copy its credentials.
+Save the key as an API secret, copy its credential ID, then explicitly pin it
+to the registered app. A new entry will not silently replace a missing pinned
+credential.
+
 Skillstore, Workboard, and Messaging Private Workspace use the same private
 handoff when the companion build supports it. Use the companion's operator
 instructions to enable its launch socket and authorize the exact Manager
@@ -91,6 +99,10 @@ link's context menu to sign in manually.
 For development, `python3 -B tests/vault_app_launch.py` exercises Manager's
 private issuer transport against synthetic peers. Run it with `MANAGER_BIN`
 set to the absolute path of a Vault-enabled build.
+Set `VAULT_DASHBOARD_BROWSER=1` with Playwright Chromium installed to also
+check the Dashboard sign-ins UI at narrow and desktop widths. Set
+`VAULT_DASHBOARD_ONLY=1` too if the test environment cannot bind Unix sockets;
+that verifies the view, not the issuer transport.
 
 ## Approve an SSH credential for a machine
 

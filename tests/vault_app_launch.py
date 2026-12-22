@@ -176,7 +176,17 @@ socket = '{root / product / 'launch.sock'}'
     print("PASS Manager's HTTPS console keeps links manual and denies companion issuance")
 
 
+def check_browser(origin, access, passphrase):
+    if os.environ.get("VAULT_DASHBOARD_BROWSER") == "1":
+        subprocess.run(
+            ["node", str(Path(__file__).with_name("vault-dashboard.cjs"))],
+            input=json.dumps({"origin": origin, "access": access, "passphrase": passphrase}),
+            check=True, text=True, timeout=120,
+        )
+
+
 def main():
+    dashboard_only = os.environ.get("VAULT_DASHBOARD_ONLY") == "1"
     binary = Path(os.environ["MANAGER_BIN"]).resolve(strict=True)
     port, workboard, skillstore, messaging = ports()
     cases = {
@@ -214,7 +224,11 @@ def main():
         peers = {}
         config = local
         for product, (app_port, prefix, key) in cases.items():
-            socket, peers[product] = stack.enter_context(issuer(root, product, app_port, prefix + "/issue", key))
+            socket = root / product / "launch.sock"
+            if not dashboard_only:
+                socket, peers[product] = stack.enter_context(
+                    issuer(root, product, app_port, prefix + "/issue", key)
+                )
             config += f"""
 [[app]]
 node = 'fixture'
@@ -238,10 +252,43 @@ product = 'workboard'
 credential = '{records['messaging']}'
 socket = '{socket}'
 """
+        config += f"""
+[[app]]
+node = 'fixture'
+resource = 'manual-fixture'
+name = 'Manual dashboard'
+url = 'https://manual.example/'
+[[app]]
+node = 'fixture'
+resource = 'missing-fixture'
+name = 'Missing dashboard key'
+url = 'http://127.0.0.1:{workboard}/'
+[app.vault_launch]
+product = 'workboard'
+credential = '{uuid.uuid4()}'
+socket = '{root / "workboard" / "launch.sock"}'
+"""
         fleet.write_text(config)
         with manager(binary, root, port, log):
             apps = {app["resource"]: app for app in api("apps", 200)}
-            unlock = api("vault", 200, body={"op": "unlock", "passphrase": passphrase})["session"]
+            assert "dashboard_sign_ins" not in api("vault", 200)
+            snapshot = api("vault", 200, body={"op": "unlock", "passphrase": passphrase})
+            unlock = snapshot["session"]
+            sign_ins = {row["name"]: row for row in snapshot["dashboard_sign_ins"]}
+            assert sign_ins["Manual dashboard"]["state"] == "manual"
+            assert sign_ins["Missing dashboard key"]["state"] == "missing_credential"
+            assert "credential_label" not in sign_ins["Missing dashboard key"]
+            assert sign_ins["workboard"] == {
+                "machine": "fixture", "name": "workboard", "state": "credential_linked",
+                "credential_label": "workboard",
+            }
+            assert "launch.sock" not in json.dumps(sign_ins)
+            assert all(key not in json.dumps(sign_ins) for _, _, key in cases.values())
+            assert api("vault", 200, vault=unlock)["dashboard_sign_ins"] == snapshot["dashboard_sign_ins"]
+            if dashboard_only:
+                check_browser(origin, access, passphrase)
+                print("PASS dashboard metadata view without private issuer sockets")
+                return
             api("app-login/fixture/wrong-key", 422, post=True, vault=unlock)
             assert all(not peer.received for peer in peers.values())
             for product, (_, prefix, key) in cases.items():
@@ -254,6 +301,7 @@ socket = '{socket}'
                 assert api(path, 200, post=True, vault=unlock) == {"ticket": peers[product].ticket}
                 assert peers[product].received == [True]
             assert "launch.sock" not in json.dumps(apps)
+            check_browser(origin, access, passphrase)
         for _, _, key in cases.values():
             assert key.encode() not in log.read_bytes()
     print("PASS Manager local issuer transport and key-type isolation (three protocol peers)")

@@ -48,6 +48,53 @@ pub(super) async fn list(State(app): State<App>) -> Json<Value> {
     ))
 }
 
+#[cfg(feature = "vault")]
+pub(super) fn describe_vault(
+    mut snapshot: crate::vault::Snapshot,
+    fleet: &Fleet,
+    loopback_console: bool,
+) -> crate::vault::Snapshot {
+    use crate::vault::{DashboardSignIn, Kind, Status};
+    if !matches!(snapshot.status, Status::Unlocked) {
+        return snapshot;
+    }
+    snapshot.dashboard_sign_ins = fleet
+        .app
+        .iter()
+        .map(|binding| {
+            let (state, credential_label) = match binding.launch_fields() {
+                None => ("manual", None),
+                Some((_, _, None)) => ("socket_required", None),
+                Some(_) if binding.launch(loopback_console).is_none() => {
+                    ("direct_console_required", None)
+                }
+                Some((_, id, Some(_))) => {
+                    let id = id.to_string();
+                    match snapshot.records.iter().find(|record| record.id == id) {
+                        Some(record)
+                            if record.kind == Kind::ApiSecret && record.source.is_none() =>
+                        {
+                            ("credential_linked", Some(record.label.clone()))
+                        }
+                        Some(record) if record.kind == Kind::ApiSecret => {
+                            ("import_linked", Some(record.label.clone()))
+                        }
+                        Some(_) => ("wrong_credential_type", None),
+                        None => ("missing_credential", None),
+                    }
+                }
+            };
+            DashboardSignIn {
+                machine: binding.node.clone(),
+                name: binding.name.clone(),
+                state,
+                credential_label,
+            }
+        })
+        .collect();
+    snapshot
+}
+
 pub(super) async fn issue(
     State(app): State<App>,
     Path((node, resource)): Path<(String, String)>,

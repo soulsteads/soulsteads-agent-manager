@@ -578,7 +578,7 @@ impl Integration {
         self.router_dashboard_key.is_some() || self.router_dashboard_socket.is_some()
     }
 
-    fn launch_fields(&self) -> Option<(LaunchProduct, uuid::Uuid, Option<&Path>)> {
+    pub(crate) fn launch_fields(&self) -> Option<(LaunchProduct, uuid::Uuid, Option<&Path>)> {
         if let Some(binding) = &self.vault_launch {
             return (!self.has_legacy_launch()).then_some((
                 binding.product,

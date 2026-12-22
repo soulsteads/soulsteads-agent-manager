@@ -998,6 +998,7 @@ async fn vault_status(
     return app
         .vault
         .snapshot(session.0, &app.fleet)
+        .map(|snapshot| app_login::describe_vault(snapshot, &app.fleet, app.loopback_console))
         .map(Json)
         .map_err(vault_error);
     #[cfg(not(feature = "vault"))]
@@ -1015,6 +1016,7 @@ async fn vault_edit(
         return app
             .vault
             .execute(session.0, request, &app.fleet)
+            .map(|snapshot| app_login::describe_vault(snapshot, &app.fleet, app.loopback_console))
             .map(Json)
             .map_err(vault_edit_error);
     }
@@ -1027,6 +1029,7 @@ async fn vault_edit(
         let _permit = permit;
         app.vault
             .execute(session.0, request, &app.fleet)
+            .map(|snapshot| app_login::describe_vault(snapshot, &app.fleet, app.loopback_console))
             .map(Json)
             .map_err(vault_edit_error)
     })
