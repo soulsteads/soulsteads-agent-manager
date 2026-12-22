@@ -204,4 +204,6 @@ PLIST
     done
     fail "Service not verified. Inspect $file and $state before retrying; see docs/service.md."
 )
-install_manager "${BASH_SOURCE[0]:-}" "$@"
+{
+  install_manager "${BASH_SOURCE[0]:-}" "$@"
+}
