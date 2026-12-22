@@ -7,7 +7,7 @@
 Run the installer as your own user (no `sudo`). On Linux, use a login session with a running systemd user manager. On macOS, run it from Terminal in your desktop session:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
 This installs a checksum-pinned release without compiling. Supported release architectures are x86-64 and ARM64; Linux archives require glibc 2.39 or later. The script includes its license and dependency notices in the private installation directory. For a checkout build instead, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.

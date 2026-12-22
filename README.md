@@ -16,7 +16,7 @@ Each machine decides what you can see and control. Your agents keep running with
 **Bash** sets up Manager and starts your private web console. Run this as your own user in a Linux login session with systemd or from your macOS desktop. [System requirements](docs/service.md#first-install)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
 Open the printed address in a browser on the same machine. If it asks for an access key, use the private key file named by the installer; if it offers to create an owner account, use that form. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
@@ -24,7 +24,7 @@ Open the printed address in a browser on the same machine. If it asks for an acc
 **Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
 ```
 
 Follow the printed PATH instructions if needed. Or install with Homebrew:

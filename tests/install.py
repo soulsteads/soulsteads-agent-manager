@@ -375,15 +375,23 @@ def test_no_login_session():
 
 def test_documented_download():
     public_url = 'https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh'
-    command = f'curl -fsSL {public_url} | bash'
+    command = f'(set -o pipefail; curl -fsSL {public_url} | bash)'
     for doc in ('README.md', 'docs/service.md'):
         assert (ROOT / doc).read_text().splitlines().count(command) == 1, doc
+    cli_url = public_url.replace('/main/install.sh', '/main/scripts/install-release.sh')
+    cli_command = command.replace(public_url, cli_url)
+    assert (ROOT / 'README.md').read_text().splitlines().count(cli_command) == 1
     source = (ROOT / 'install.sh').read_bytes()
     assert source.endswith(b'\n}\n'), "Installer invocation must be guarded through EOF"
     incomplete = source[:-2]
 
     class InstallerDownload(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == '/empty-failure':
+                self.send_response(404)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             late_failure = self.path == '/late-failure'
             marker = b'printf executed > "$HOME/installer-executed"\n'
             payload = incomplete if late_failure else marker
@@ -405,12 +413,16 @@ def test_documented_download():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        def invoke(route):
+        def invoke(route, snippet=command):
             url = f'http://127.0.0.1:{server.server_port}/{route}'
-            return subprocess.run(['/bin/bash', '-c', command.replace(public_url, url)], env=env,
+            return subprocess.run(['/bin/bash', '-c', snippet.replace(cli_url, url).replace(public_url, url)], env=env,
                                   cwd=home, capture_output=True, timeout=45)
 
         try:
+            for snippet in (command, cli_command):
+                result = invoke('empty-failure', snippet)
+                assert result.returncode == 22, result.stderr
+                assert set(home.rglob('*')) == before, 'Empty download left files'
             result = invoke('late-failure')
             assert result.returncode != 0 and b'unexpected end of file' in result.stderr, result.stderr
             assert set(home.rglob('*')) == before, 'Failed download executed Bash or left files'
