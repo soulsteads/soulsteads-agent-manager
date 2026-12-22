@@ -36,11 +36,7 @@ impl Enrollment {
 
     #[cfg(feature = "vault")]
     pub(crate) fn normalize(&mut self) {
-        let host = &self.target.host;
-        self.target.host = host
-            .parse::<std::net::IpAddr>()
-            .map(|ip| ip.to_string())
-            .unwrap_or_else(|_| host.to_ascii_lowercase());
+        self.target.host = SshTarget::canonical_host(&self.target.host);
     }
 }
 
@@ -143,6 +139,38 @@ mod tests {
         let stored = fs::read_to_string(root.join(FILE))?;
         assert!(!stored.contains("private_key"));
         assert!(!stored.contains("credential"));
+        Ok(())
+    }
+
+    #[test]
+    fn enrolled_destination_matches_legacy_dns_and_ipv6_without_rewriting() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let mut source = String::new();
+        for (id, host) in [("dns", "Lab.Example.com"), ("v6", "2001:0DB8:0:0::1")] {
+            source.push_str(&format!(
+                "[[machine]]\nid = \"{id}\"\nssh = \"{id}\"\n[machine.vault_ssh]\nhost = \"{host}\"\nport = 22\nuser = \"manager\"\nhost_key = \"{HOST_KEY}\"\n"
+            ));
+        }
+        fs::write(root.join("fleet.toml"), &source)?;
+        let fleet = Fleet::load(root)?;
+        let targets = &fleet.machine;
+        let dns = targets[0].vault_ssh.as_ref().unwrap();
+        let ipv6 = targets[1].vault_ssh.as_ref().unwrap();
+        assert!(!save(root, entry("dup-dns", "lab.example.com"))?);
+        assert!(!save(root, entry("dup-v6", "2001:db8::1"))?);
+        assert!(!root.join(FILE).exists());
+        let mut different_port = entry("other-port", "lab.example.com");
+        different_port.target.port = 2222;
+        assert!(save(root, different_port)?);
+        let updated = Fleet::load(root)?;
+        let updated_dns = updated.machine[0].vault_ssh.as_ref().unwrap();
+        let updated_ipv6 = updated.machine[1].vault_ssh.as_ref().unwrap();
+        assert_eq!(updated_dns.host, "Lab.Example.com");
+        assert_eq!(updated_ipv6.host, "2001:0DB8:0:0::1");
+        assert_eq!(updated_dns.digest("dns"), dns.digest("dns"));
+        assert_eq!(updated_ipv6.digest("v6"), ipv6.digest("v6"));
+        assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
         Ok(())
     }
 

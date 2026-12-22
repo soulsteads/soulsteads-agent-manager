@@ -67,6 +67,12 @@ pub(crate) struct SshTarget {
 }
 
 impl SshTarget {
+    pub(crate) fn canonical_host(host: &str) -> String {
+        host.parse::<std::net::IpAddr>()
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|_| host.to_ascii_lowercase())
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let host = &self.host;
         self.port != 0
@@ -153,10 +159,11 @@ impl Fleet {
     pub(crate) fn add_enrollment(&mut self, entry: &crate::enrollment::Enrollment) -> Result<()> {
         entry.validate()?;
         ensure!(self.machine.len() < 64, "too many machines");
+        let host = SshTarget::canonical_host(&entry.target.host);
         ensure!(
             self.machine.iter().all(|machine| machine.id != entry.id
                 && machine.vault_ssh.as_ref().is_none_or(|target| {
-                    target.host != entry.target.host
+                    SshTarget::canonical_host(&target.host) != host
                         || target.port != entry.target.port
                         || target.user != entry.target.user
                 })),
