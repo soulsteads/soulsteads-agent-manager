@@ -1,5 +1,6 @@
 mod disk;
 mod docker;
+mod enrollment;
 mod hermes;
 mod hermes_plugins;
 mod hermes_skillstore_plugin;

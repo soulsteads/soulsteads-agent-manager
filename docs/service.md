@@ -4,13 +4,13 @@
 
 ## First install
 
-On Linux or macOS, download and run the installer as your own user (no `sudo`):
+Run the installer as your own user (no `sudo`). On Linux, use a login session with a running systemd user manager. On macOS, run it from Terminal in your desktop session:
 
 ```bash
-(installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" && bash -s < "$installer")
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-The command only runs the installer after the download succeeds. This installs a checksum-pinned release without compiling. Supported release architectures are x86-64 and ARM64; Linux archives require glibc 2.39 or later. The script includes its license and dependency notices in the private installation directory. For a checkout build instead, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.
+This installs a checksum-pinned release without compiling. Supported release architectures are x86-64 and ARM64; Linux archives require glibc 2.39 or later. The script includes its license and dependency notices in the private installation directory. For a checkout build instead, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.
 
 - **Linux:** requires a running systemd user manager. Installs `soulsteads-agent-manager.service` under `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`. The installer checks that this directory is in the running user manager’s unit search path before writing files. If that check fails, make sure your shell and the user manager agree on `XDG_CONFIG_HOME`. After writing the unit, the installer refuses to enable or start it if systemd reports any drop-ins or cannot confirm that none apply. It leaves the unit, state and overrides intact for review. On success the service starts now and when the user manager starts. The installer does not enable lingering.
 - **macOS:** run from a logged-in desktop session. Installs `~/Library/LaunchAgents/com.soulsteads.agent-manager.plist` and loads it into your GUI session. It starts again at login. This runs Manager itself; it does not grant Manager control of other LaunchAgents.
@@ -18,6 +18,12 @@ The command only runs the installer after the download succeeds. This installs a
 Use `bash install.sh --port 8770` to pick a different loopback port (1024–65535). Already have a compatible build? `bash install.sh --binary "$(command -v soulsteads-agent-manager)"` copies that trusted binary instead of compiling. Updating the original later does not change the service copy.
 
 For a release archive or Debian package, follow the [packaged install guide](packaged-install.md).
+
+### If the service installer cannot start
+
+An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured. Installing the CLI with Homebrew or a release archive does not require a running service manager, but starting the service does.
+
+On macOS, run the installer in Terminal from your logged-in desktop, not an SSH-only login with no desktop session.
 
 ### Homebrew (macOS and Linux)
 
@@ -43,7 +49,9 @@ To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager
 
 ## First sign-in
 
-Open the printed loopback address, normally `http://127.0.0.1:7810/`. On a
+Open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser; replace `user@manager-host` with your SSH destination. If you picked another port during install, use that port throughout.
+
+If you see **Access key** without an account creation form, sign in with the key in the private file printed by the installer. On a
 new install with owner accounts, open `~/.soulsteads-agent-manager/key`
 privately and enter the key in the first-run form. Choose a username and a
 password of at least 15 characters, or ask Manager to generate one. Save a

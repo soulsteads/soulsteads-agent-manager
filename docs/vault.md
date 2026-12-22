@@ -52,6 +52,15 @@ installation). The fixture uses synthetic credentials and disposable local
 state; it checks the locked-Vault case and actual desktop and mobile-width
 browser navigation.
 
+## Add a machine from the console
+
+1. On a machine you administer, set up the [restricted node helper](operations.md#additional-machines). Record its policy ID, SSH username and port, and get its **host public key** from a trusted console or operator. That host key is different from your SSH login key.
+2. Unlock **Vault**, then open **Machines → Add machine**. Enter the hostname or IP, the policy ID, and the connection details. Review the host public key before saving.
+3. Restart Agent Manager to load the saved machine. Manager has not contacted the machine or granted it any access yet.
+4. Open the new machine and choose **Open Vault**. In **Add credential**, store the SSH login **private** key (or reuse a Vault credential), then under **SSH bindings** review and approve it for that machine. Authorize the matching login public key on the remote host using the restricted helper command.
+
+The hostname or IP identifies the machine in the console; the stable ID still links its policies and receipts. Manager never uses ordinary SSH identities as a fallback for these enrollments. Browser enrollments are saved separately in the private Manager state directory as `enrolled-machines.json`; include it with the fleet configuration backup. It stores only connection details and **public** host pins. Private keys are only in the encrypted Vault, not in enrollment records. Remove an enrollment from that file while Manager is stopped (keep a backup), then revoke the separate binding in Vault.
+
 ## Approve an SSH credential for a machine
 
 1. Configure the [remote node helper and restricted authorized key](operations.md#additional-machines). Obtain the host public key from a trusted operator or trusted machine channel. The SSH key you add to Vault must have its corresponding public key authorized for the helper's restricted command.

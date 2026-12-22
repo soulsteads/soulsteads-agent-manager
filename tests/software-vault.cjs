@@ -30,7 +30,7 @@ async function main() {
     await page.getByLabel("Access key").fill(readFileSync(keyFile, "utf8").trim());
     await button("Sign in").click();
     if (mode !== "ordinary") {
-      await text("fixture-remote · Unlock Vault").waitFor();
+      await text("127.0.0.1 · Unlock Vault").waitFor();
       await filterRemote();
       assert.equal(await button("Open managed Skillstore install").isEnabled(), false);
 
@@ -39,7 +39,7 @@ async function main() {
       await button("Create vault", vault).click();
       await text("Vault created and unlocked.").waitFor();
       await go("Software");
-      await text("fixture-remote · Approve this machine’s key binding in Vault").waitFor();
+      await text("127.0.0.1 · Approve this machine’s key binding in Vault").waitFor();
       assert.equal(await button("Open managed Skillstore install").isEnabled(), false);
       await button("Open Vault").click();
       await button("Add credential", vault).click();
@@ -99,7 +99,7 @@ async function main() {
       await button("Lock vault", vault).click();
       await button("Lock vault", dialog).click();
       await go("Software");
-      await text("fixture-remote · Unlock Vault").waitFor();
+      await text("127.0.0.1 · Unlock Vault").waitFor();
       assert.equal(await page.getByRole("button", { name: "Inspect resource fixture-remote / sample-home" }).count(), 0);
       assert.equal(await button("Open managed Skillstore install").isEnabled(), false);
       assert(!(await page.locator("body").innerText()).includes("BEGIN OPENSSH PRIVATE KEY"));

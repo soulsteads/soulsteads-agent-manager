@@ -1,6 +1,6 @@
 "use strict";
 
-function storageView(panel, request, openSetup, updateScope) {
+function storageView(panel, request, openSetup, updateScope, hostLabel = (id) => id) {
   const freshFor = 5 * 60 * 1000;
   const perPage = 24;
   const namespace = "http://www.w3.org/2000/svg";
@@ -146,7 +146,7 @@ function storageView(panel, request, openSetup, updateScope) {
       if (byMachine) selectedGroup = "";
       else selectedMachine = "";
     }
-    updateScope([selectedGroup, selectedMachine].filter(Boolean).join(" / "));
+    updateScope([selectedGroup, hostLabel(selectedMachine)].filter(Boolean).join(" / "));
     draw();
   }
 
@@ -332,7 +332,7 @@ function storageView(panel, request, openSetup, updateScope) {
     historyStatus.setAttribute("role", "status");
     const retry = action("Retry history", loadHistory);
     const summary = el("summary", "Usage history");
-    summary.setAttribute("aria-label", "Usage history for " + volume.id + " on " + row.id);
+    summary.setAttribute("aria-label", "Usage history for " + volume.id + " on " + hostLabel(row.id));
     history.append(summary, historyBody);
     const prefix = container("div", "disk-card-head", heading, chip, owner);
     const card = container("article", "disk-card", prefix, body, history);
@@ -392,7 +392,7 @@ function storageView(panel, request, openSetup, updateScope) {
     view.heading.textContent = volume.label;
     const details = [row.group, row.transport === "ssh" ? "SSH" : "Local",
       volume.id !== volume.label ? volume.id : ""].filter(Boolean).join(" · ");
-    view.owner.replaceChildren(el("strong", row.id), " · " + details);
+    view.owner.replaceChildren(el("strong", hostLabel(row.id)), " · " + details);
     view.chip.textContent = label;
     view.chip.className = "badge " + tone;
     const sample = volume.sample;
@@ -419,7 +419,7 @@ function storageView(panel, request, openSetup, updateScope) {
     const machines = [...nodes.values()].filter((row) => !selectedGroup || row.group === selectedGroup)
       .map((row) => row.id).sort();
     options(group, groups.map(id => [id, id]), "All groups", selectedGroup);
-    options(machine, machines.map(id => [id, id]), "All", selectedMachine);
+    options(machine, machines.map(id => [id, hostLabel(id)]), "All", selectedMachine);
     refresh.setAttribute("aria-disabled", String(loading || checking || (initialized && !rows.length)));
     refresh.textContent = checking ? "Checking…" : "Check storage";
     filters.hidden = !initialized;
@@ -458,7 +458,7 @@ function storageView(panel, request, openSetup, updateScope) {
     if (scopeNotice.textContent !== warning) scopeNotice.textContent = warning;
     const term = search.value.toLowerCase().trim();
     const noVolumes = rows.filter((row) => !row.volumes.length && row.checked_at
-      && (!term || [row.id, row.group].some(value => value.toLowerCase().includes(term))));
+      && (!term || [row.id, hostLabel(row.id), row.group].some(value => value.toLowerCase().includes(term))));
     const noVolumesKey = JSON.stringify(noVolumes.map(row => [row.id, row.reachable, row.checked_at, failures.has(row.id)]));
     if (noVolumesKey !== unreportedKey) {
       unreportedKey = noVolumesKey;
@@ -467,7 +467,7 @@ function storageView(panel, request, openSetup, updateScope) {
       for (const row of noVolumes) {
         const label = row.reachable && !failures.has(row.id) ? "No filesystems enrolled" : "Storage unavailable";
         list.append(container("li", "",
-          container("div", "", el("strong", row.id), el("small", [row.group, row.transport === "ssh" ? "SSH" : "Local"].filter(Boolean).join(" · "))),
+          container("div", "", el("strong", hostLabel(row.id)), el("small", [row.group, row.transport === "ssh" ? "SSH" : "Local"].filter(Boolean).join(" · "))),
           el("span", label, "badge" + (label === "Storage unavailable" ? " warn" : ""))));
       }
       unreported.replaceChildren(el("h2", "Machines without readings"), list);
@@ -534,7 +534,7 @@ function storageView(panel, request, openSetup, updateScope) {
         search.value = preselect.search || "";
         sort.value = preselect.sort || "pressure";
       }
-      updateScope([selectedGroup, selectedMachine].filter(Boolean).join(" / "));
+      updateScope([selectedGroup, hostLabel(selectedMachine)].filter(Boolean).join(" / "));
       if (!initialized && !unavailable) void load();
       else {
         draw();

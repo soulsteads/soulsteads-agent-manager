@@ -11,11 +11,12 @@ publish = false
 
 [features]
 default = ["vault"]
-vault = ["dep:age", "dep:base64"]
+vault = ["dep:age", "dep:base64", "dep:ssh-key"]
 
 [dependencies]
 age = { version = "=0.13.0", default-features = false, optional = true }
 base64 = { version = "0.23", optional = true }
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "ecdsa"], optional = true }
 anyhow = "1"
 argon2 = "0.5"
 rpassword = "7"
