@@ -54,6 +54,7 @@ async function exercise(browser, url, key, width) {
   await page.getByLabel("Access key").fill(key);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Sign in").click();
+  await page.locator("#shell").waitFor();
   if (await page.locator("#menu").isVisible()) await page.locator("#menu").click();
   await button("Machines").click();
   await button("Inspect machine lab").click();
