@@ -21,7 +21,13 @@ Each machine decides what you can see and control. Your agents keep running with
 
 Open the printed address in a browser on the same machine. If it asks for an access key, use the private key file named by the installer; if it offers to create an owner account, use that form. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
 
-**Homebrew** installs the CLI without starting a service:
+**Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
+
+```bash
+(installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads/main/install.sh -o "$installer" && bash "$installer" manager)
+```
+
+Follow the printed PATH instructions if needed. Or install with Homebrew:
 
 ```sh
 brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git
@@ -29,7 +35,7 @@ brew trust --formula soulsteads/manager/soulsteads-agent-manager
 brew install soulsteads/manager/soulsteads-agent-manager
 ```
 
-[Start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux) · [All guides](docs/guide.md)
+To set up the persistent user service, use the first Bash command above or [start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux). [All guides](docs/guide.md).
 
 ## See Agent Manager in action
 
