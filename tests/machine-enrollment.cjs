@@ -50,7 +50,8 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
     const issues = [];
     page.on("pageerror", (e) => issues.push(e.message));
-    page.setDefaultTimeout(8000);
+    // The debug build intentionally uses the full Vault derivation cost.
+    page.setDefaultTimeout(60000);
     const button = (name, owner = page) => owner.getByRole("button", { name, exact: true });
     const dialog = page.getByRole("dialog", { name: "Add machine" });
     async function signIn() {
