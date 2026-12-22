@@ -658,7 +658,7 @@
     const machineIds = new Set([
       ...fleet.map((m) => m.id), ...apps.map((a) => a.node), ...receipts.map((r) => r.node),
     ]);
-    select("machine", "All machines", [...machineIds].sort((a, b) => hostLabel(a).localeCompare(hostLabel(b))).map((id) => [id, hostLabel(id)]), tab === "Software");
+    select("machine", "All machines", machineOptions(machineIds), tab === "Software");
     const groups = new Set(fleet.map((m) => m.group).filter(Boolean));
     select("group", "All groups", sorted(groups).map((id) => [id, id]), tab === "Software");
     $("time").textContent = loading.has("fleet") ? "Updating inventory…" : formatReadTime();
@@ -945,7 +945,7 @@
       action,
       prior: {unit: r.unit, kind: r.kind, invocation: r.service?.invocation},
     };
-    $("question").textContent = cap(action) + " " + m.id + " / " + r.id + "?";
+    $("question").textContent = cap(action) + " " + machineLabel(m) + " / " + r.id + "?";
     $("impact").textContent =
       action === "check"
         ? "Run the registered native check. Only its exit result is reported."
@@ -1264,7 +1264,7 @@
     const heading = el("h2", "Launch choices");
     heading.id = "launch-choices-title";
     section.setAttribute("aria-labelledby", heading.id);
-    section.append(heading, text(`${machine.id} / ${resource.id}`));
+    section.append(heading, text(`${machineLabel(machine)} / ${resource.id}`));
     const modes = [
       ["Native terminal", () => {
         const body = box("launch-choice-body");
@@ -1493,7 +1493,7 @@
   function renderProfilePolicy(out, machine, profile) {
     const section = el("section", null, "profile-services");
     const title = el("h2", "Manager registration");
-    section.append(title, text(`${machine.id} / ${profile.id}`));
+    section.append(title, text(`${machineLabel(machine)} / ${profile.id}`));
     if (profile.unit || profile.listening !== null || profile.actions.includes("check")) {
       policyDraft = null;
       section.append(text("This resource also contains a service, check or port observation. Review its existing policy on the owner machine."));
@@ -1901,7 +1901,7 @@
     const status = el("p");
     status.setAttribute("role", "status");
     const intro = text("This view shows direct plugin installations reported for this profile, not bundled plugins or live runtime state. Removing plugins is not available in Manager yet.");
-    const scope = text(`${machine.id} / ${resource.id}`);
+    const scope = text(`${machineLabel(machine)} / ${resource.id}`);
     const route = `hermes-plugins/${encodeURIComponent(machine.id)}/${encodeURIComponent(resource.id)}`;
     let generation = 0;
     let pending = false;
@@ -1934,7 +1934,7 @@
         if (plugin.can_disable) {
           const start = btn(`Disable ${plugin.id}`, () => {
             if (pending || item.querySelector(".plugin-confirmation")) return;
-            const confirm = box("plugin-confirmation", text(`Disable ${plugin.id} on ${machine.id} / ${resource.id}? Hermes may reload the running gateway. Plugin files will stay installed.`));
+            const confirm = box("plugin-confirmation", text(`Disable ${plugin.id} on ${machineLabel(machine)} / ${resource.id}? Hermes may reload the running gateway. Plugin files will stay installed.`));
             const cancel = btn("Cancel", () => {
               confirm.remove();
               start.hidden = false;
@@ -1999,8 +1999,32 @@
       else generation++;
     });
   }
+  function machineNameKey(name) {
+    if (name.includes(":")) {
+      try {
+        // Normalize an IPv6 display address without resolving DNS or SSH aliases.
+        return new URL(`http://[${name}]/`).hostname;
+      } catch {
+        // An unrecognized display label is still usable as text.
+      }
+    }
+    return name.toLowerCase();
+  }
+  function distinctMachineLabel(machine, machines) {
+    const name = machine.hostname || machine.id;
+    const key = machineNameKey(name);
+    const collision = machines.some((other) => other.id !== machine.id &&
+      machineNameKey(other.hostname || other.id) === key);
+    return collision ? `${name} · ${machine.id}` : name;
+  }
   function machineLabel(machine) {
-    return machine.hostname || machine.id;
+    return distinctMachineLabel(machine, fleet);
+  }
+  function machineOptions(ids) {
+    const byId = new Map(fleet.map((machine) => [machine.id, machine]));
+    const machines = [...ids].map((id) => byId.get(id) || { id });
+    return machines.map((machine) => [machine.id, distinctMachineLabel(machine, machines)])
+      .sort(([a, left], [b, right]) => left.localeCompare(right) || a.localeCompare(b));
   }
   function hostLabel(id) {
     const machine = fleet.find((entry) => entry.id === id);

@@ -28,7 +28,7 @@ impl Enrollment {
         );
         #[cfg(feature = "vault")]
         ensure!(
-            self.target.host_fingerprint().is_some(),
+            self.target.parsed_host_fingerprint().is_some(),
             "invalid host public key"
         );
         Ok(())
@@ -170,6 +170,57 @@ mod tests {
         assert_eq!(updated_ipv6.host, "2001:0DB8:0:0::1");
         assert_eq!(updated_dns.digest("dns"), dns.digest("dns"));
         assert_eq!(updated_ipv6.digest("v6"), ipv6.digest("v6"));
+        assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn stored_host_key_requires_complete_ssh_structure_and_matching_type() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+
+        let mut fixture = entry("lab", "lab.example.com");
+        assert!(fixture.validate().is_ok());
+        // Matches OpenSSH's fingerprint for this valid fixture.
+        assert_eq!(
+            fixture.target.parsed_host_fingerprint().as_deref(),
+            Some("SHA256:kmYcvdi2GkPeWxB6XLjrZB8JHsy2Hm8luHMFp9GMvqk")
+        );
+        let (_, original) = HOST_KEY.split_once(' ').unwrap();
+        let raw = STANDARD.decode(original).unwrap();
+        fixture.target.host_key = format!("ssh-rsa {original}");
+        assert!(fixture.validate().is_err());
+        fixture.target.host_key = format!("ssh-ed25519 {}", STANDARD.encode(&raw[..raw.len() - 1]));
+        assert!(fixture.validate().is_err());
+        fixture.target.host_key =
+            format!("ssh-ed25519 {}", STANDARD.encode([raw, vec![0]].concat()));
+        assert!(fixture.validate().is_err());
+        fixture.target.host_key = format!("ssh-ed25519 {}", "A".repeat(64));
+        assert!(fixture.validate().is_err());
+    }
+
+    #[test]
+    fn manual_legacy_pin_does_not_disable_other_management() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let pin = format!("ssh-ed25519 {}", "A".repeat(64));
+        let source = format!(
+            r#"[[machine]]
+id = "legacy"
+ssh = "legacy"
+[machine.vault_ssh]
+host = "legacy.example"
+port = 22
+user = "manager"
+host_key = "{pin}"
+"#
+        );
+        fs::write(root.join("fleet.toml"), &source)?;
+        let fleet = Fleet::load(root)?;
+        let target = fleet.machine[0].vault_ssh.as_ref().unwrap();
+        assert_eq!(target.host_key, pin);
+        assert!(target.parsed_host_fingerprint().is_none());
+        assert!(target.host_fingerprint().is_some());
+        assert!(save(root, entry("lab", "lab.example.com"))?);
         assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
         Ok(())
     }

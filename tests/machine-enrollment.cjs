@@ -17,9 +17,12 @@ async function main() {
   const write = (name, contents) =>
     fs.writeFileSync(path.join(root, name), contents, { mode: 0o600 });
   const config = "[[machine]]\nid = 'local'\nhostname = 'manager.example'\n"
-    + "local = '" + root + "/node.toml'\n";
+    + "local = '" + root + "/node.toml'\n"
+    + "[[machine]]\nid = 'sibling'\nhostname = '127.0.0.1'\n"
+    + "local = '" + root + "/sibling.toml'\n";
   write("fleet.toml", config);
   write("node.toml", "id = 'local'\n[[resource]]\nid = 'manager'\nkind = 'manager'\n");
+  write("sibling.toml", "id = 'sibling'\n[[resource]]\nid = 'manager'\nkind = 'manager'\n");
   write("key", key);
   execFileSync("ssh-keygen", ["-q", "-N", "", "-t", "ed25519", "-f", path.join(root, "host-fixture")]);
   const hostPin = fs.readFileSync(path.join(root, "host-fixture.pub"), "utf8").trim();
@@ -91,7 +94,19 @@ async function main() {
     await dialog.getByRole("status").filter({ hasText: "Check the hostname or IP" }).waitFor();
     assert.equal(fs.existsSync(path.join(root, "enrolled-machines.json")), false);
     await fill();
+    // The Base64 is well formed, but it does not contain an SSH public key.
+    await dialog.getByLabel("Trusted SSH host public key").fill("ssh-ed25519 " + "A".repeat(64));
+    const rejectedHostKey = page.waitForResponse((response) =>
+      response.url() === origin + "/api/machine-enrollments" && response.request().method() === "POST");
     await button("Save machine", dialog).click();
+    assert.equal((await rejectedHostKey).status(), 400);
+    await dialog.getByRole("status").filter({ hasText: "Check the hostname or IP" }).waitFor();
+    assert.equal(fs.existsSync(path.join(root, "enrolled-machines.json")), false);
+    await fill();
+    const acceptedHostKey = page.waitForResponse((response) =>
+      response.url() === origin + "/api/machine-enrollments" && response.request().method() === "POST");
+    await button("Save machine", dialog).click();
+    assert.equal((await acceptedHostKey).status(), 201);
     await dialog.getByRole("status").filter({ hasText: "Restart Agent Manager to load it" }).waitFor();
     await button("Close", dialog).click();
     await button("Add machine").click();
@@ -111,10 +126,12 @@ async function main() {
     origin = await start();
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn();
-    await page.getByRole("heading", { name: "127.0.0.1", exact: true }).waitFor();
-    assert.equal(await page.getByLabel("Machine", { exact: true }).locator("option[value=lab]").textContent(), "127.0.0.1");
+    await page.getByRole("heading", { name: "127.0.0.1 · lab", exact: true }).waitFor();
+    const machine = page.getByLabel("Machine", { exact: true });
+    assert.equal(await machine.locator("option[value=lab]").textContent(), "127.0.0.1 · lab");
+    assert.equal(await machine.locator("option[value=sibling]").textContent(), "127.0.0.1 · sibling");
     await button("Inspect machine lab").click();
-    await page.getByRole("heading", { name: "Machine: 127.0.0.1", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Machine: 127.0.0.1 · lab", exact: true }).waitFor();
     await button("Open Vault").click();
     await page.getByLabel("Vault passphrase").fill(passphrase);
     const fleetResponse = page.waitForResponse((r) => r.url() === origin + "/api/fleet" && r.request().headers()["x-manager-vault-session"]);

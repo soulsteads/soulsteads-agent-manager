@@ -110,20 +110,47 @@ impl SshTarget {
     }
 
     #[cfg(feature = "vault")]
-    pub(crate) fn host_fingerprint(&self) -> Option<String> {
+    fn decoded_host_key(&self) -> Option<(&str, Vec<u8>)> {
         use base64::{
             Engine,
             engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
         };
-        let (_, key) = self.host_key.split_once(' ')?;
-        let key = STANDARD
+        let (declared, key) = self.host_key.split_once(' ')?;
+        let bytes = STANDARD
             .decode(key)
             .or_else(|_| STANDARD_NO_PAD.decode(key))
             .ok()?;
-        Some(format!(
-            "SHA256:{}",
-            STANDARD_NO_PAD.encode(Sha256::digest(key))
-        ))
+        Some((declared, bytes))
+    }
+
+    #[cfg(feature = "vault")]
+    pub(crate) fn parsed_host_fingerprint(&self) -> Option<String> {
+        if !valid_public_key(&self.host_key) {
+            return None;
+        }
+        let (declared, key) = self.decoded_host_key()?;
+        // Parse the entire binary key, not just its Base64 and algorithm header.
+        let parsed = ssh_key::PublicKey::from_bytes(&key).ok()?;
+        // The parser canonicalizes RSA signature aliases, so also verify the
+        // serialized key matches the original encoding used for the host pin.
+        if parsed.algorithm().as_str() != declared || parsed.to_bytes().ok()? != key {
+            return None;
+        }
+        Some(parsed.fingerprint(ssh_key::HashAlg::Sha256).to_string())
+    }
+
+    #[cfg(feature = "vault")]
+    pub(crate) fn host_fingerprint(&self) -> Option<String> {
+        use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+        self.parsed_host_fingerprint().or_else(|| {
+            // Legacy manual fleet.toml registrations keep their original behavior.
+            // Persisted web enrollments must pass parsed_host_fingerprint on load.
+            let (_, key) = self.decoded_host_key()?;
+            Some(format!(
+                "SHA256:{}",
+                STANDARD_NO_PAD.encode(Sha256::digest(key))
+            ))
+        })
     }
 }
 
