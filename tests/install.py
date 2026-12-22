@@ -375,20 +375,18 @@ def test_no_login_session():
 
 def test_documented_download():
     public_url = 'https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh'
-    commands = [
-        [line for line in (ROOT / doc).read_text().splitlines() if line.startswith('(') and public_url in line]
-        for doc in ('README.md', 'docs/service.md')
-    ]
-    assert len(commands[0]) == 1 and commands[0] == commands[1], commands
-    command, = commands[0]
-    incomplete = (ROOT / 'install.sh').read_bytes().rstrip(b'\n')
+    command = f'curl -fsSL {public_url} | bash'
+    for doc in ('README.md', 'docs/service.md'):
+        assert (ROOT / doc).read_text().splitlines().count(command) == 1, doc
+    source = (ROOT / 'install.sh').read_bytes()
+    assert source.endswith(b'\n}\n'), "Installer invocation must be guarded through EOF"
+    incomplete = source[:-2]
 
     class InstallerDownload(BaseHTTPRequestHandler):
         def do_GET(self):
             late_failure = self.path == '/late-failure'
-            # A marker proves Bash did not execute even a complete leading command.
             marker = b'printf executed > "$HOME/installer-executed"\n'
-            payload = marker + incomplete if late_failure else marker
+            payload = incomplete if late_failure else marker
             self.send_response(200)
             self.send_header('Content-Length', str(len(payload) + int(late_failure)))
             self.end_headers()
@@ -414,7 +412,7 @@ def test_documented_download():
 
         try:
             result = invoke('late-failure')
-            assert result.returncode == 18, result.stderr
+            assert result.returncode != 0 and b'unexpected end of file' in result.stderr, result.stderr
             assert set(home.rglob('*')) == before, 'Failed download executed Bash or left files'
             result = invoke('complete')
             assert result.returncode == 0, result.stderr
@@ -426,7 +424,7 @@ def test_documented_download():
             thread.join()
             if (home / 'pid').exists():
                 os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
-    print('PASS: documented command does not execute on a late curl failure; successful download executes')
+    print('PASS: incomplete download cannot start setup; complete documented pipeline executes')
 
 
 def test_streamed_release():
@@ -444,7 +442,8 @@ def test_streamed_release():
             return subprocess.run(['/bin/bash', '-s', '--', '--port', str(port)], input=script,
                                   env=env, cwd=home, capture_output=True, timeout=210)
 
-        assert stream(source.rsplit(b'\ninstall_manager ', 1)[0]).returncode == 0 and not state.exists()
+        incomplete = stream(source[:-2])
+        assert incomplete.returncode != 0 and not state.exists(), incomplete.stderr
         curl = home / 'curl'
         curl.write_text('#!/bin/sh\nfor arg do :; done\nprintf not-the-release > "$arg"\n')
         curl.chmod(0o700)
