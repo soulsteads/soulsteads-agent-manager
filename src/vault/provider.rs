@@ -343,7 +343,14 @@ impl Proxy {
             .map_err(|_| Error::ProviderUnavailable)?
             .port();
         let token = Uuid::new_v4().simple().to_string();
-        let authorizer = format!("Basic {}", STANDARD.encode(format!("manager:{token}")));
+        let username = "manager";
+        let mut url = url::Url::parse(&format!("http://127.0.0.1:{port}"))
+            .map_err(|_| Error::ProviderUnavailable)?;
+        url.set_username(username)
+            .map_err(|_| Error::ProviderUnavailable)?;
+        url.set_password(Some(&token))
+            .map_err(|_| Error::ProviderUnavailable)?;
+        let authorizer = format!("Basic {}", STANDARD.encode(format!("{username}:{token}")));
         let allowed = policy.authority.clone();
         let destination = policy.destination.ok_or(Error::ProviderUnavailable)?;
         let task = tokio::spawn(async move {
@@ -365,7 +372,7 @@ impl Proxy {
             }
         });
         Ok(Self {
-            url: format!("http://manager:{token}@127.0.0.1:{port}"),
+            url: url[..url::Position::BeforePath].to_owned(),
             task,
         })
     }
