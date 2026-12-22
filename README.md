@@ -13,13 +13,13 @@ Each machine decides what you can see and control. Your agents keep running with
 <a id="start-the-web-console"></a>
 ## Quickstart
 
-**Bash** sets up Manager and starts your private web console. Run this on Linux or macOS as your own user:
+**Bash** sets up Manager and starts your private web console. Run this as your own user in a Linux login session with systemd or from your macOS desktop. [System requirements](docs/service.md#first-install)
 
 ```bash
 (installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" && bash -s < "$installer")
 ```
 
-Open the printed address for first sign-in. Newer builds let you set up an owner account in the browser or terminal; released key-only builds use the private key file. [First sign-in](docs/service.md#first-sign-in) · [System requirements](docs/service.md#first-install)
+Open the printed address in a browser on the same machine. If it asks for an access key, use the private key file named by the installer; if it offers to create an owner account, use that form. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
 
 **Homebrew** installs the CLI without starting a service:
 

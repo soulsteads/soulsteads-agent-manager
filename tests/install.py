@@ -353,6 +353,26 @@ def test_relative_checkout_ignores_cdpath():
         print('PASS: relative checkout reaches Cargo in the intended source with CDPATH set')
 
 
+def test_no_login_session():
+    service_guide = 'https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#first-install'
+    for platform, manager, hint in (
+        ('Linux', 'systemctl', 'normal login shell'),
+        ('Darwin', 'launchctl', 'from Terminal'),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            env = install_environment(home, platform)
+            (home / manager).write_text('#!/bin/sh\nexit 1\n')
+            before = set(home.rglob('*'))
+            result = subprocess.run(['/bin/bash', '-s'], input=(ROOT / 'install.sh').read_text(),
+                                    env=env, cwd=home, capture_output=True, text=True, timeout=10)
+            assert result.returncode == 1, result.stderr
+            assert hint in result.stderr and 'Nothing was installed.' in result.stderr, result.stderr
+            assert service_guide in result.stderr, result.stderr
+            assert set(home.rglob('*')) == before
+        print(f'PASS: {platform} installer gives no-session recovery guidance before writes')
+
+
 def test_documented_download():
     public_url = 'https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh'
     commands = [
@@ -459,6 +479,7 @@ def test_streamed_release():
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--streamed-release']:
+        test_no_login_session()
         test_documented_download()
         test_streamed_release()
         sys.exit()
