@@ -22,7 +22,10 @@ const profile = { ...base, id: "atlas-home", kind: "home", presence: "present", 
 const unrelated = { ...base, id: "unrelated-profile", kind: "hermes", presence: "present", agents: ["other"] };
 const noControl = { ...before, id: "read-only-chat", unit: "read-only-chat.service", actions: ["check"], agents: [] };
 const noObservation = { ...noControl, id: "unavailable-chat", unit: "unavailable-chat.service", service: null, actions: [] };
-const machine = (resources) => [{ id: "lab", group: "demo", online: true, resources: [...resources, noControl, noObservation] }];
+const machine = (resources) => [
+  { id: "lab", hostname: "lab.example.test", group: "demo", transport: "local", online: true, resources: [...resources, noControl, noObservation] },
+  { id: "east", hostname: "east.example.test", group: "demo", transport: "ssh", online: true, resources: [{ ...before, id: "east-chat" }] },
+];
 
 async function exercise(browser, url, key, width) {
   const page = await browser.newPage({ viewport: { width, height: 850 } });
@@ -52,8 +55,12 @@ async function exercise(browser, url, key, width) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Sign in").click();
   if (await page.locator("#menu").isVisible()) await page.locator("#menu").click();
-  await button("Services").click();
+  await button("Machines").click();
+  await button("Inspect machine lab").click();
+  await button("View services").click();
   await page.getByRole("link", { name: "Set up service controls" }).waitFor();
+  assert.equal(await page.locator("#machine").inputValue(), "lab");
+  assert.equal(await page.getByRole("heading", { name: "east-chat", exact: true }).count(), 0);
   const card = (id) => page.locator(".inventory-row").filter({
     has: page.getByRole("heading", { name: id, exact: true }),
   });

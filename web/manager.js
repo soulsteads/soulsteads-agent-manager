@@ -2020,6 +2020,12 @@
     }, "inspect"), btn("View containers", () => {
       navigate("Containers", () => containers.scopeMachine(id));
       focusContent();
+    }, "inspect"), btn("View services", () => {
+      navigate("Services", () => {
+        for (const filter of ["query", "group", "product", "serviceState"]) $(filter).value = "";
+        $("machine").value = id;
+      });
+      focusContent();
     }, "inspect")));
     if (m?.online) {
       out.append(text([`Reporting • ${m.transport.toUpperCase()}`, m.group, `${m.resources.length} observed resources`].filter(Boolean).join(" · ")));
