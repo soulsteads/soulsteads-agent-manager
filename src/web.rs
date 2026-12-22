@@ -379,7 +379,8 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
             || path == "/api/vault"
             || path.starts_with("/api/skillstore-backup/")
             || path.starts_with("/api/containers/")
-            || path.starts_with("/api/app-login/"));
+            || path.starts_with("/api/app-login/")
+            || path == "/api/machine-enrollments");
     // Fetch metadata identifies browser requests without changing the existing
     // Origin requirement for trusted host-key API callers.
     let browser = h.contains_key("sec-fetch-site");
@@ -448,7 +449,7 @@ async fn inventory(
             });
             let mut report = json!({
                 "id":m.id, "group":m.group,
-                "hostname":m.hostname,
+                "hostname":m.hostname.as_deref().or_else(|| m.vault_ssh.as_ref().map(|target| target.host.as_str())),
                 "transport":if m.ssh.is_some(){"ssh"}else{"local"},
                 "online":reply.is_ok(),
                 "resources":reply.map(|r|r.resources).unwrap_or_default()
@@ -801,6 +802,12 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     let vault_api = Router::new()
         .route("/api/vault", get(vault_status).post(vault_edit))
         .layer(DefaultBodyLimit::max(100 * 1024));
+    #[cfg(feature = "vault")]
+    let enrollment_api = Router::new()
+        .route("/api/machine-enrollments", post(enroll_machine))
+        .layer(DefaultBodyLimit::max(8192));
+    #[cfg(not(feature = "vault"))]
+    let enrollment_api = Router::new();
     let owner_api = Router::new()
         .route("/api/owner", get(owner_status))
         .route("/api/owner/setup", post(owner_setup))
@@ -959,6 +966,7 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         .route("/api/act", axum::routing::post(act))
         .route("/api/history", get(history))
         .merge(vault_api)
+        .merge(enrollment_api)
         .merge(containers::routes())
         .merge(skillstore_backup::routes())
         .merge(hermes_skillstore_plugin::routes())
@@ -968,6 +976,45 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
     println!("http://{host}");
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+#[cfg(feature = "vault")]
+async fn enroll_machine(
+    State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
+    Json(mut entry): Json<crate::enrollment::Enrollment>,
+) -> Result<(Code, Json<Value>), Code> {
+    let token = session.0.ok_or(Code::LOCKED)?;
+    if !app.vault.session_active(token) {
+        return Err(Code::LOCKED);
+    }
+    entry.normalize();
+    entry.validate().map_err(|_| Code::BAD_REQUEST)?;
+    let id = entry.id.clone();
+    let host = entry.target.host.clone();
+    let permit = app
+        .vault_edits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
+    let ready = tokio::task::spawn_blocking(move || {
+        let _keep_slot = permit;
+        if !app.vault.session_active(token) {
+            return Err(Code::LOCKED);
+        }
+        crate::enrollment::save(&app.root, entry).map_err(storage_error)
+    })
+    .await
+    .map_err(storage_error)??;
+    if !ready {
+        return Err(Code::CONFLICT);
+    }
+    Ok((
+        Code::CREATED,
+        Json(json!({
+            "id": id, "hostname": host, "status": "restart_required"
+        })),
+    ))
 }
 
 #[cfg(feature = "vault")]

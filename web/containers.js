@@ -1,6 +1,7 @@
 "use strict";
 
 function containerView(root, hooks) {
+  const hostLabel = hooks.hostLabel || ((id) => id);
   const states = ["created", "running", "paused", "restarting", "removing", "exited", "dead", "other"];
   const labels = {
     not_enrolled: "Docker observation is off",
@@ -194,7 +195,7 @@ function containerView(root, hooks) {
   }
 
   function label(entry) {
-    return `${entry.node} · ${entry.transport === "ssh" ? "SSH" : "Local"}`;
+    return `${hostLabel(entry.node)} · ${entry.transport === "ssh" ? "SSH" : "Local"}`;
   }
 
   function displayName(container) {
@@ -209,7 +210,7 @@ function containerView(root, hooks) {
     const groups = [...new Set(machines.map((entry) => entry.group).filter(Boolean))].sort();
     options(group, [["", "All groups"], ...groups.map((name) => [name, name])]);
     const peers = machines.filter((entry) => !group.value || group.value === entry.group);
-    options(machine, [["", "All machines"], ...peers.map((entry) => [entry.node, entry.node])]);
+    options(machine, [["", "All machines"], ...peers.map((entry) => [entry.node, hostLabel(entry.node)])]);
     if (queuedMachine && peers.some((entry) => entry.node === queuedMachine)) {
       machine.value = queuedMachine;
       queuedMachine = "";
@@ -259,7 +260,7 @@ function containerView(root, hooks) {
   function listRow(entry, container) {
     const isReady = ready(entry);
     const inspect = button(displayName(container), () => hooks.select({ node: entry.node, id: container.id }, true), "container-link");
-    inspect.setAttribute("aria-label", `Inspect ${titleFor(container)} ${container.id.slice(0, 12)} on ${entry.node}`);
+    inspect.setAttribute("aria-label", `Inspect ${titleFor(container)} ${container.id.slice(0, 12)} on ${hostLabel(entry.node)}`);
     inspect.dataset.containerFocus = `${entry.node}/${container.id}`;
     return box("container-list-row",
       box("container-identity", inspect, make("code", container.id.slice(0, 12))),
@@ -455,7 +456,7 @@ function containerView(root, hooks) {
     list.hidden = !!selection;
     clearFilters.hidden = !!selection || ![query, group, machine, state, access].some((control) => control.value);
     const peers = layoutChoices();
-    hooks.scope(selection?.node || [group.value, machine.value].filter(Boolean).join(" / ") || "All machines");
+    hooks.scope((selection?.node && hostLabel(selection.node)) || [group.value, hostLabel(machine.value)].filter(Boolean).join(" / ") || "All machines");
     if (selection) {
       announce(announcement || (loading ? "Refreshing Docker inventory…" : error ? "Docker refresh failed." : ""));
       renderDetail();

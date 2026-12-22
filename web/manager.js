@@ -159,9 +159,10 @@
   }, (scope) => {
     $("scope").textContent = scope || "All machines";
     saveRoute();
-  });
+  }, hostLabel);
   let requestedContainer = null;
   const containers = containerView($("containers"), {
+    hostLabel,
     async api(route, body) {
       const current = session;
       try {
@@ -284,7 +285,7 @@
     // Exact backup status is rendered independently of the recent inventory lists.
     $("notice").hidden = true;
     $("title").textContent = tab;
-    $("scope").textContent = backupScope.node;
+    $("scope").textContent = hostLabel(backupScope.node);
     backupContainer.hidden = false;
   }
   function updateRoute(push = false) {
@@ -365,6 +366,7 @@
   function logout(message = "") {
     rememberSession("");
     closeBackup();
+    $("machine-enrollment")?.close();
     const locked = lockVaultSession(key, activeVaultSession());
     if (key.startsWith("owner.")) {
       const bearer = key;
@@ -656,7 +658,7 @@
     const machineIds = new Set([
       ...fleet.map((m) => m.id), ...apps.map((a) => a.node), ...receipts.map((r) => r.node),
     ]);
-    select("machine", "All machines", sorted(machineIds).map((id) => [id, id]), tab === "Software");
+    select("machine", "All machines", [...machineIds].sort((a, b) => hostLabel(a).localeCompare(hostLabel(b))).map((id) => [id, hostLabel(id)]), tab === "Software");
     const groups = new Set(fleet.map((m) => m.group).filter(Boolean));
     select("group", "All groups", sorted(groups).map((id) => [id, id]), tab === "Software");
     $("time").textContent = loading.has("fleet") ? "Updating inventory…" : formatReadTime();
@@ -689,7 +691,7 @@
   }
   function openApp(app) {
     $("appName").textContent =
-      app.name + " · " + app.node + " / " + app.resource;
+      app.name + " · " + hostLabel(app.node) + " / " + app.resource;
     $("external").href = app.url;
     const frame = el("iframe");
     frame.title = app.name;
@@ -799,7 +801,7 @@
       const list = el("ul");
       for (const app of links.slice(0, 8)) {
         const a = externalApplicationLink(app);
-        a.textContent = `${app.name} · ${app.node} / ${app.resource} ↗`;
+        a.textContent = `${app.name} · ${hostLabel(app.node)} / ${app.resource} ↗`;
         list.append(el("li"));
         list.lastChild.append(a);
       }
@@ -1150,7 +1152,7 @@
   function resource({ m, r, agentId }) {
     const label = hermesLabel(m, r);
     const identity = box("item-identity", el("h3", r.id),
-      el("small", [m.id, ...r.agents].join(" · ")));
+      el("small", [machineLabel(m), ...r.agents].join(" · ")));
     if (isHermesProfile(r)) {
       const name = el("strong", label, "profile-label");
       name.dataset.hermesLabel = r.id;
@@ -1858,7 +1860,7 @@
     }
     const connection = machine.vault_ssh ? "Vault-backed SSH" :
       machine.transport === "ssh" ? "SSH" : "Local";
-    target.textContent = `Target: ${machine.id} · ${connection}. ${machine.online
+    target.textContent = `Target: ${machineLabel(machine)} · ${connection}. ${machine.online
       ? "Inventory available." : "Inventory unavailable. Check the host before making changes."}`;
     steps.hidden = false;
   }
@@ -1997,12 +1999,134 @@
       else generation++;
     });
   }
+  function machineLabel(machine) {
+    return machine.hostname || machine.id;
+  }
+  function hostLabel(id) {
+    const machine = fleet.find((entry) => entry.id === id);
+    return machine ? machineLabel(machine) : id;
+  }
+  function openMachineEnrollment() {
+    const opener = document.activeElement;
+    const modal = el("dialog", undefined, "card");
+    const title = el("h2", "Add machine");
+    title.id = "machine-enrollment-title";
+    modal.setAttribute("aria-labelledby", title.id);
+    modal.id = "machine-enrollment";
+    const editor = el("form", undefined, "setup");
+    editor.autocomplete = "off";
+    const status = el("p");
+    status.setAttribute("role", "status");
+    const field = (caption, name, type, max, required = true) => {
+      const input = el("input");
+      input.name = name;
+      input.type = type;
+      input.maxLength = max;
+      input.required = required;
+      editor.append(labelField(input, caption));
+      return input;
+    };
+    modal.append(title, text("Use the hostname or IP of a machine you administer. Set up its restricted Manager helper before enrolling it."),
+      box("row", (() => {
+        const guide = el("a", "Remote helper setup ↗");
+        guide.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/operations.md#additional-machines";
+        guide.target = "_blank";
+        guide.rel = "noopener noreferrer";
+        return guide;
+      })()), editor);
+    const host = field("Hostname or IP address", "host", "text", 253);
+    const id = field("Machine ID (must match the remote helper)", "id", "text", 64);
+    id.pattern = "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}";
+    const user = field("SSH username", "user", "text", 64);
+    user.pattern = id.pattern;
+    const port = field("SSH port", "port", "number", 5);
+    port.min = "1";
+    port.max = "65535";
+    port.value = "22";
+    const group = field("Group (optional)", "group", "text", 64, false);
+    group.pattern = id.pattern;
+    const hostKey = field("Trusted SSH host public key", "hostKey", "text", 4500);
+    editor.append(text("Copy the host’s public key from a trusted console or operator. Never paste a private key here; store your SSH login key in Vault."));
+    const confirmed = field("I verified these connection settings and the host public key", "confirmed", "checkbox", 1);
+    const cancel = btn("Close", () => modal.close());
+    cancel.type = "button";
+    const vaultButton = btn("Open Vault", () => {
+      modal.close();
+      navigate("Vault");
+      focusContent();
+    }, "inspect");
+    vaultButton.type = "button";
+    const save = btn("Save machine", null, "primary");
+    save.type = "submit";
+    editor.append(box("row", save, vaultButton, cancel), status);
+    const signedIn = session;
+    function availability() {
+      const ready = Boolean(activeVaultSession());
+      vaultButton.hidden = ready;
+      save.disabled = !ready;
+      if (!ready) status.textContent = "Unlock Vault first. Then return here to add the machine.";
+      return ready;
+    }
+    availability();
+    let pending = false;
+    editor.onsubmit = async (event) => {
+      event.preventDefault();
+      if (pending || session !== signedIn || !availability() || !confirmed.checked) return;
+      const [algorithm, key] = hostKey.value.trim().split(/\s+/);
+      if (!algorithm || !key) {
+        status.textContent = "Enter the SSH host public key, including its key type.";
+        return;
+      }
+      status.textContent = "Saving the machine…";
+      pending = true;
+      save.disabled = true;
+      cancel.disabled = true;
+      try {
+        const result = await api("machine-enrollments", {
+          id: id.value, group: group.value,
+          target: {host: host.value.trim(), user: user.value, port: Number(port.value), host_key: algorithm + " " + key},
+        });
+        if (!modal.open || session !== signedIn) return;
+        status.textContent = `${result.hostname} is saved. Restart Agent Manager to load it, then open the machine and choose Open Vault to approve its SSH private key. Manager has not contacted the machine.`;
+        status.tabIndex = -1;
+        status.focus();
+        for (const input of editor.querySelectorAll("input")) input.disabled = true;
+        save.hidden = true;
+      } catch (error) {
+        if (!modal.open || session !== signedIn) return;
+        if (error.message === "401") {
+          modal.close();
+          logout("Your session ended. Sign in again.");
+          return;
+        }
+        status.textContent = ({
+          "400": "Check the hostname or IP, machine ID, SSH user, port, and trusted host public key.",
+          "404": "This is a Manager build without machine enrollment support.",
+          "409": "This machine ID or SSH destination is already registered, or the fleet is full.",
+          "423": "Vault locked before the machine was saved. Unlock it and try again.",
+        })[error.message] || "The save could not be confirmed. Check the machine list after restarting Manager before trying again.";
+        save.disabled = false;
+        vaultButton.hidden = Boolean(activeVaultSession());
+      } finally {
+        pending = false;
+        cancel.disabled = false;
+      }
+    };
+    modal.addEventListener("cancel", (event) => { if (pending) event.preventDefault(); });
+    modal.addEventListener("close", () => {
+      modal.remove();
+      if (opener?.isConnected) opener.focus();
+    }, {once: true});
+    document.body.append(modal);
+    modal.showModal();
+  }
   function renderMachine(out, grid, { id, target }) {
     const m = fleet.find((entry) => entry.id === id);
-    const title = el("h2", `Machine: ${id}`);
+    const title = el("h2", `Machine: ${hostLabel(id)}`);
     title.id = "machine-detail-title";
     title.tabIndex = -1;
     out.append(btn("Back to results", () => history.back(), "back-button"), title);
+    if (m?.hostname && m.hostname !== id) out.append(text(`Machine ID: ${id}`));
     if (!target) out.append(box("row", btn("View storage", () => {
       navigate("Storage", () => { storageSelection = { machine: id, group: m?.group || "" }; });
       focusContent();
@@ -2067,7 +2191,7 @@
     const offline = fleet.filter((m) => !m.online);
     if (offline.length)
       out.append(box("warning", el("strong", "Inventory unavailable"), text(
-        `${offline.map((m) => m.id).join(", ")}. Matching resources unknown.`,
+        `${offline.map(machineLabel).join(", ")}. Matching resources unknown.`,
       )));
     const rows = fleet.flatMap((m) => m.resources.filter((r) => agentIds(r).includes(id)).map((r) => ({ m, r, agentId: id })));
     paginate(rows, (page) => {
@@ -2244,7 +2368,7 @@
       const details = el("details", null, "card software-connections");
       details.append(el("summary", "Vault-backed SSH hosts"));
       const connections = el("ul");
-      for (const m of vaultHosts) connections.append(el("li", `${m.id} · ${softwareVaultStatus(m)}`));
+      for (const m of vaultHosts) connections.append(el("li", `${machineLabel(m)} · ${softwareVaultStatus(m)}`));
       details.append(connections, btn("Open Vault", () => {
         navigate("Vault"); focusContent();
       }, "inspect"));
@@ -2282,7 +2406,7 @@
           const facts = r.unit ? serviceState(r) : r.presence === "unconfigured" ? "Registered" : "Path " + r.presence;
           const button = inspectMachineButton(m.id, r.id);
           const item = el("li");
-          item.append(box("row software-resource", el("span", `${m.id} / ${r.id} · ${facts}${m.vault_ssh ? " · Vault SSH" : ""}`), button));
+          item.append(box("row software-resource", el("span", `${machineLabel(m)} / ${r.id} · ${facts}${m.vault_ssh ? " · Vault SSH" : ""}`), button));
           rows.append(item);
         }
         card.append(rows);
@@ -2355,8 +2479,8 @@
     overview.hidden = tab !== "Overview" || !available.fleet;
     $("overviewMetrics").replaceChildren();
     $("scope").textContent = agentInspection ? "All machines"
-      : machineInspection ? inspectedMachine.id
-        : [group, host].filter(Boolean).join(" / ") || "All machines";
+      : machineInspection ? hostLabel(inspectedMachine.id)
+        : [group, hostLabel(host)].filter(Boolean).join(" / ") || "All machines";
     $("product").hidden =
       !!runtimeViews[tab] || ["Machines", "Activity", "MCP Registry"].includes(tab);
     $("serviceState").hidden = tab !== "Services";
@@ -2447,6 +2571,7 @@
       }
       return;
     }
+    if (tab === "Machines") out.append(btn("Add machine", openMachineEnrollment, "primary"));
     const source = { Applications: "apps", Activity: "history" }[tab] || "fleet";
     if (!available[source]) {
       out.append(text(loading.has(source) ? `Checking ${sources[source]}…` : {
@@ -2464,22 +2589,22 @@
     const rows = all.filter(
       ({ m, r }) =>
         (!kind || kind === r.kind) &&
-        match(m.id, m.group, r.id, hermesLabel(m, r), names[r.kind], r.kind, r.unit, ...r.agents),
+        match(machineLabel(m), m.id, m.group, r.id, hermesLabel(m, r), names[r.kind], r.kind, r.unit, ...r.agents),
     );
     if (tab === "MCP Registry") {
       out.append(text("Host-enrolled servers only. Service and port observations do not verify the MCP protocol."));
       const entries = machines.flatMap((m) => {
-        if (!m.online) return match(m.id, m.group) ? [{ m }] : [];
+        if (!m.online) return match(machineLabel(m), m.id, m.group) ? [{ m }] : [];
         return m.resources.filter((r) => r.kind === "mcp"
-          && match(m.id, m.group, r.id, r.unit, r.mcp_transport,
+          && match(machineLabel(m), m.id, m.group, r.id, r.unit, r.mcp_transport,
             mcpTransports[r.mcp_transport], ...r.agents)).map((r) => ({ m, r }));
       });
       paginate(entries, (page) => grid(page.map(({ m, r }) => {
         const chips = r ? observations(r) : [badge("Inventory unavailable", "warn")];
         if (r && !chips.length) chips.push(badge("Configured only"));
         return box("card inventory-row",
-          box("item-identity", el("h3", r?.id || m.id),
-            el("small", r ? [m.id, m.group].filter(Boolean).join(" · ")
+          box("item-identity", el("h3", r?.id || machineLabel(m)),
+            el("small", r ? [machineLabel(m), m.group].filter(Boolean).join(" · ")
               : "MCP inventory unknown for this machine")),
           box("item-kind", badge(r ? mcpTransports[r.mcp_transport] || "Unknown transport" : "Machine")),
           box("item-observations", ...chips,
@@ -2492,7 +2617,7 @@
     if (tab === "Overview") {
       const selectedFinding = $("finding").value;
       const offline = machines.filter((m) => !m.online);
-      const matchingOffline = offline.filter((m) => match(m.id, m.group, m.transport));
+      const matchingOffline = offline.filter((m) => match(machineLabel(m), m.id, m.group, m.transport));
       const inventory = rows.map((row) => ({ ...row, findings: resourceFindings(row.r) }));
       const issues = inventory.filter((row) => row.findings.length);
       const stats = box("stats");
@@ -2552,7 +2677,7 @@
       paginate([...visibleMachines, ...visibleRows], (page) => grid(page.map((row) => {
         if (row.r) return resource(row);
         return box("card inventory-row offline-card",
-          box("item-identity", el("h3", row.m.id),
+          box("item-identity", el("h3", machineLabel(row.m)),
             el("small", [row.m.group, row.m.transport.toUpperCase()].filter(Boolean).join(" · "))),
           box("item-kind", badge("Machine")),
           box("item-observations", badge("Inventory unavailable", "warn")),
@@ -2578,13 +2703,13 @@
       const entries = [];
       for (const m of machines) {
         if (!m.online) {
-          if (match(m.id, m.group, m.transport))
+          if (match(machineLabel(m), m.id, m.group, m.transport))
             entries.push({ m, label: "offline" });
           continue;
         }
         const runtimeResources = m.resources.filter((r) => r.kind === runtime);
         const selected = runtimeResources.filter((r) =>
-          match(m.id, m.group, r.id, hermesLabel(m, r), r.unit, ...r.agents),
+          match(machineLabel(m), m.id, m.group, r.id, hermesLabel(m, r), r.unit, ...r.agents),
         );
         if (!selected.length) {
           if ((showEmptyMachines || host === m.id) && !q) entries.push({ m, label: "empty" });
@@ -2612,14 +2737,14 @@
           const { m, r, links, label } = entry;
           if (label === "offline") {
             out.append(box("warning", el("strong",
-              `${m.id} · Inventory unavailable. ${cap(root)} and service states unknown.`,
+              `${machineLabel(m)} · Inventory unavailable. ${cap(root)} and service states unknown.`,
             )));
             continue;
           }
           if (m.id !== currentMachine) {
             currentMachine = m.id;
             currentLabel = null;
-            out.append(el("h2", m.id));
+            out.append(el("h2", machineLabel(m)));
           }
           if (label === "empty") {
             out.append(text(`No ${product} entries reported on this machine.`));
@@ -2642,7 +2767,7 @@
         }
       }, `No matching ${product} entries reported. ${setup}`);
     } else if (tab === "Machines") {
-      const label = (m) => m.hostname || m.id;
+      const label = (m) => machineLabel(m);
       const matches = machines.filter((m) => match(label(m), m.id, m.group, m.transport));
       paginate(matches, (page) => grid(page.map((m) =>
         box("card inventory-row",
@@ -2704,7 +2829,7 @@
             "warning",
             el(
               "strong",
-              `${m.id} · Inventory unavailable. Service states unknown and excluded from counts.`,
+              `${machineLabel(m)} · Inventory unavailable. Service states unknown and excluded from counts.`,
             ),
           ),
         );

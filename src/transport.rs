@@ -57,7 +57,7 @@ pub struct Machine {
     pub vault_ssh: Option<SshTarget>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SshTarget {
     pub host: String,
@@ -67,7 +67,7 @@ pub(crate) struct SshTarget {
 }
 
 impl SshTarget {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let host = &self.host;
         self.port != 0
             && valid(&self.user)
@@ -141,14 +141,45 @@ pub(crate) fn valid_public_key(key: &str) -> bool {
 impl Fleet {
     pub fn load(root: &Path) -> Result<Self> {
         let file = read_regular_file(&root.join("fleet.toml"), "fleet.toml")?;
-        let fleet: Self =
+        let mut fleet: Self =
             toml::from_str(&file).map_err(|_| anyhow::anyhow!("invalid fleet.toml"))?;
+        for entry in crate::enrollment::read(root)? {
+            fleet.add_enrollment(&entry)?;
+        }
+        fleet.validate()?;
+        Ok(fleet)
+    }
+
+    pub(crate) fn add_enrollment(&mut self, entry: &crate::enrollment::Enrollment) -> Result<()> {
+        entry.validate()?;
+        ensure!(self.machine.len() < 64, "too many machines");
+        ensure!(
+            self.machine.iter().all(|machine| machine.id != entry.id
+                && machine.vault_ssh.as_ref().is_none_or(|target| {
+                    target.host != entry.target.host
+                        || target.port != entry.target.port
+                        || target.user != entry.target.user
+                })),
+            "machine ID or Vault SSH destination already registered"
+        );
+        self.machine.push(Machine {
+            id: entry.id.clone(),
+            hostname: Some(entry.target.host.clone()),
+            local: None,
+            ssh: Some(entry.id.clone()),
+            group: entry.group.clone(),
+            vault_ssh: Some(entry.target.clone()),
+        });
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<()> {
         let mut seen = HashSet::new();
         ensure!(
-            (1..=64).contains(&fleet.machine.len()),
+            (1..=64).contains(&self.machine.len()),
             "expected 1–64 machines"
         );
-        for m in &fleet.machine {
+        for m in &self.machine {
             ensure!(
                 valid(&m.id) && seen.insert(&m.id) && (m.group.is_empty() || valid(&m.group)),
                 "invalid machine ID or group"
@@ -172,9 +203,9 @@ impl Fleet {
                 );
             }
         }
-        ensure!(fleet.app.len() <= 128, "too many applications");
+        ensure!(self.app.len() <= 128, "too many applications");
         let mut launch_targets = HashSet::new();
-        for app in &fleet.app {
+        for app in &self.app {
             ensure!(
                 seen.contains(&app.node)
                     && valid(&app.resource)
@@ -189,15 +220,15 @@ impl Fleet {
                         && (app.router_dashboard_socket.is_none() || app.launch_socket().is_some())
                         && app.router_launch_port().is_some()
                         && !app.embed
-                        && fleet.machine.iter().any(|m| m.id == app.node && m.local.is_some())
+                        && self.machine.iter().any(|m| m.id == app.node && m.local.is_some())
                         && launch_targets.insert((&app.node, &app.resource))
-                        && fleet.app.iter().filter(|other| other.node == app.node
+                        && self.app.iter().filter(|other| other.node == app.node
                             && other.resource == app.resource).count() == 1,
                     "Router key launch needs a Vault key and one non-embedded local dashboard binding; when set, the socket must be an absolute launch.sock path"
                 );
             }
         }
-        Ok(fleet)
+        Ok(())
     }
 }
 impl Machine {

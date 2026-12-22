@@ -16,6 +16,7 @@ const machines = [
 function render(query) {
   const headings = [], inspected = [];
   vm.runInNewContext(body.slice(0, end), {
+    machineLabel: (machine) => machine.hostname || machine.id,
     machines, match: (...fields) => fields.some((field) => String(field).includes(query)),
     paginate: (rows, fn) => fn(rows), grid: () => {}, box: () => {}, badge: () => {},
     number: Intl.NumberFormat('en-US'),
