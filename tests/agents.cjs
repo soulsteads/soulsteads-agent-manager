@@ -39,7 +39,7 @@ async function stop(manager) {
   }
 }
 
-async function withFleet(run, { scale = false, messagingBin = null } = {}) {
+async function withFleet(run, { scale = false, messagingBin = null, fresh = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sam-agents-"));
   const cwd = process.cwd();
   const key = randomBytes(32).toString("hex");
@@ -187,6 +187,10 @@ async function withFleet(run, { scale = false, messagingBin = null } = {}) {
         )
         .join("\n"),
     );
+    if (fresh) {
+      policy("local", [{ id: "console", kind: "manager", port }]);
+      write("fleet.toml", `[[machine]]\nid = "local"\nlocal = ${JSON.stringify(path.join(root, "local.toml"))}\n`);
+    }
     const bin = process.env.MANAGER_BIN;
     assert(
       path.isAbsolute(bin ?? ""),
@@ -319,6 +323,43 @@ async function withFleet(run, { scale = false, messagingBin = null } = {}) {
     }
   }
 }
+
+test("first-run Agents offers setup without mislabeling filtered or unavailable inventory", async () => {
+  await withFleet(async ({ page, click, showFilters, content, heading, noOverflow, fixtureRoot, write }) => {
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      await click("Agents");
+      const firstRun = heading("No agents registered yet");
+      await firstRun.waitFor();
+      await noOverflow();
+      await click("Open setup guide");
+      await heading("Setup").waitFor();
+      assert.equal(await page.locator("#title").evaluate((title) => title === document.activeElement), true);
+      await click("Agents");
+      await click("Open Machines");
+      await heading("local").waitFor();
+      await page.getByRole("button", { name: "Add machine", exact: true }).waitFor();
+      await click("Agents");
+      await showFilters();
+      const query = page.getByLabel("Search inventory");
+      await query.fill("not-an-agent");
+      await content.getByText("No matching agents reported.", { exact: true }).waitFor();
+      assert.equal(await firstRun.count(), 0);
+      await query.fill("");
+      await firstRun.waitFor();
+    }
+
+    fs.unlinkSync(path.join(fixtureRoot, "local.toml"));
+    await click("Refresh");
+    await content.getByText("1 machine in scope is unavailable. Agent IDs on that machine are unknown.", { exact: true }).waitFor();
+    assert.equal(await heading("No agents registered yet").count(), 0);
+
+    write("local.toml", `id = "local"\n[[resource]]\nid = "first-agent"\nkind = "home"\npath = ${JSON.stringify(path.join(fixtureRoot, "present"))}\n`);
+    await click("Refresh");
+    await heading("first-agent").waitFor();
+    assert.equal(await heading("No agents registered yet").count(), 0);
+  }, { fresh: true });
+});
 
 test(
   "OpenClaw keeps roots, units and probes scoped to the reporting machine",

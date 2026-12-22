@@ -2817,6 +2817,22 @@
         }
       }
       const offline = machines.filter((m) => !m.online).length;
+      if (!index.size && !q && !group && !host && !kind && machines.length && !offline) {
+        const go = (view) => {
+          navigate(view);
+          focusContent();
+        };
+        out.append(box("card",
+          el("h2", "No agents registered yet"),
+          text("Manager shows agents that your machines are configured to report. It does not discover them automatically."),
+          text("Start with an agent on this machine, or open Machines to add another host."),
+          box("row controls",
+            btn("Open setup guide", () => go("Setup"), "primary"),
+            btn("Open Machines", () => go("Machines"), "inspect"),
+          ),
+        ));
+        return;
+      }
       if (offline) out.append(el("p",
         `${number.format(offline)} ${offline === 1 ? "machine in scope is" : "machines in scope are"} unavailable. Agent IDs on ${offline === 1 ? "that machine are" : "those machines are"} unknown.`,
         "warning"));
