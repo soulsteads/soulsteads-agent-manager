@@ -51,13 +51,26 @@ To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager
 
 Open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser; replace `user@manager-host` with your SSH destination. If you picked another port during install, use that port throughout.
 
-If you see **Access key** without an account creation form, sign in with the key in the private file printed by the installer. On a
-new install with owner accounts, open `~/.soulsteads-agent-manager/key`
-privately and enter the key in the first-run form. Choose a username and a
-password of at least 15 characters, or ask Manager to generate one. Save a
-generated password before continuing; the console displays it once. After
-creation, sign in with your username and password. The setup key cannot
-replace the owner account or sign you in through the browser.
+On a new installation, use the private terminal on the Manager host to issue
+a setup code (the installer prints the command):
+
+```sh
+~/.soulsteads-agent-manager/bin/soulsteads-agent-manager account-enrollment ~/.soulsteads-agent-manager
+```
+
+Enter the **One-time enrollment code** in the first-run form, then choose a
+username and a password of at least 15 characters (or ask Manager to generate
+one). The code expires after 30 minutes; run the command again before
+enrollment if needed. A new code replaces the earlier one. The code cannot
+sign in to the dashboard or use its API. Save a generated password before
+continuing; it is displayed once. Then sign in with your username and password.
+An enrolled owner cannot be replaced by issuing another code.
+
+If an older installation shows **Private setup key**, its existing setup
+flow remains available. If it shows **Access key**, sign in using the existing
+private key, or explicitly opt in to the one-time code flow using the local
+`account-enrollment` command above and reload the browser. The retained API
+key is not changed.
 
 Or create the account first from a private local terminal, after setting up
 the service directory:

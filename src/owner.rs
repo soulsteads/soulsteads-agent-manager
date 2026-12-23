@@ -3,18 +3,23 @@
 use anyhow::{Result, ensure};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 const ACCOUNT: &str = "owner-account.json";
 const SETUP_REQUIRED: &str = "owner-setup-required";
+const ENROLLMENT_REQUIRED: &str = "owner-enrollment-required";
+const ENROLLMENT_RECORD: &str = "owner-enrollment.json";
+const ENROLLMENT_LOCK: &str = "owner-enrollment.lock";
+const ENROLLMENT_TTL: u64 = 30 * 60;
 const TTL: Duration = Duration::from_secs(60 * 60 * 8);
 pub(crate) const SESSION_PREFIX: &str = "owner.";
 
@@ -30,6 +35,7 @@ pub(crate) struct Account {
 pub(crate) enum Setup {
     Legacy,
     Required,
+    Enrollment,
     Account,
 }
 
@@ -88,11 +94,138 @@ pub(crate) fn account(root: &Path) -> Result<Option<Account>> {
 pub(crate) fn setup(root: &Path) -> Result<Setup> {
     Ok(if account(root)?.is_some() {
         Setup::Account
+    } else if open_private(root, ENROLLMENT_REQUIRED)?.is_some()
+        || open_private(root, ENROLLMENT_RECORD)?.is_some()
+    {
+        // Missing or expired enrollment proof never falls back to API-key setup.
+        Setup::Enrollment
     } else if open_private(root, SETUP_REQUIRED)?.is_some() {
         Setup::Required
     } else {
         Setup::Legacy
     })
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Enrollment {
+    digest: [u8; 32],
+    issued_at: u64,
+    expires_at: u64,
+}
+
+fn unix_seconds() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+// Serialize host issuance, terminal setup and browser account publication
+// across processes. The private directory is still owned by the OS operator.
+fn enrollment_lock(root: &Path) -> Result<fs::File> {
+    private_root(root)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(root.join(ENROLLMENT_LOCK))?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == crate::policy_edit::owner_uid()
+            && meta.mode() & 0o077 == 0
+            && meta.nlink() == 1,
+        "invalid private owner state"
+    );
+    file.lock()?;
+    Ok(file)
+}
+
+/// Explicit host-only issuance/reissue, never available after owner creation.
+/// Only the verifier and deadline are persisted, not the displayed code.
+pub(crate) fn issue_enrollment(root: &Path) -> Result<String> {
+    let _lock = enrollment_lock(root)?;
+    ensure!(account(root)?.is_none(), "owner account already exists");
+    if open_private(root, ENROLLMENT_REQUIRED)?.is_none() {
+        let marker = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join(ENROLLMENT_REQUIRED))?;
+        marker.sync_all()?;
+        fs::File::open(root)?.sync_all()?;
+    }
+    let code = Uuid::new_v4().simple().to_string();
+    let now = unix_seconds()?;
+    let record = Enrollment {
+        digest: Sha256::digest(code.as_bytes()).into(),
+        issued_at: now,
+        expires_at: now
+            .checked_add(ENROLLMENT_TTL)
+            .ok_or_else(|| anyhow::anyhow!("invalid clock"))?,
+    };
+    let mut temp = tempfile::Builder::new()
+        .prefix(".owner-enrollment-")
+        .tempfile_in(root)?;
+    temp.write_all(&serde_json::to_vec(&record)?)?;
+    temp.as_file().sync_all()?;
+    temp.persist(root.join(ENROLLMENT_RECORD))
+        .map_err(|_| anyhow::anyhow!("could not publish enrollment proof"))?;
+    fs::File::open(root)?.sync_all()?;
+    Ok(code)
+}
+
+fn valid_enrollment(root: &Path, proof: &str) -> Result<bool> {
+    if proof.len() != 32 || !proof.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(false);
+    }
+    let Some(file) = open_private(root, ENROLLMENT_RECORD)? else {
+        return Ok(false);
+    };
+    let record: Enrollment = serde_json::from_reader(file.take(4097))?;
+    let now = unix_seconds()?;
+    let digest: [u8; 32] = Sha256::digest(proof.as_bytes()).into();
+    Ok(
+        record.expires_at.checked_sub(record.issued_at) == Some(ENROLLMENT_TTL)
+            && now >= record.issued_at
+            && now < record.expires_at
+            && bool::from(record.digest.ct_eq(&digest)),
+    )
+}
+
+#[derive(Debug)]
+pub(crate) enum BrowserSetupError {
+    Unavailable,
+    Unauthorized,
+    AccountExists,
+    InvalidCredentials,
+}
+
+pub(crate) fn setup_browser_account(
+    root: &Path,
+    credentials: &Credentials,
+    legacy_key_valid: bool,
+    proof: &str,
+) -> std::result::Result<Option<String>, BrowserSetupError> {
+    let _lock = enrollment_lock(root).map_err(|_| BrowserSetupError::Unavailable)?;
+    let mode = setup(root).map_err(|_| BrowserSetupError::Unavailable)?;
+    match mode {
+        Setup::Account => return Err(BrowserSetupError::AccountExists),
+        Setup::Enrollment => {
+            if !valid_enrollment(root, proof).map_err(|_| BrowserSetupError::Unavailable)? {
+                return Err(BrowserSetupError::Unauthorized);
+            }
+        }
+        Setup::Required | Setup::Legacy => {
+            if !legacy_key_valid {
+                return Err(BrowserSetupError::Unauthorized);
+            }
+        }
+    }
+    // The existing durable create-once owner record is authoritative even if
+    // publication succeeds and the response is lost.
+    setup_account_locked(root, credentials).map_err(|_| BrowserSetupError::InvalidCredentials)
 }
 
 fn valid_username(name: &str) -> bool {
@@ -108,6 +241,11 @@ fn generated_password() -> String {
 }
 
 pub(crate) fn setup_account(root: &Path, credentials: &Credentials) -> Result<Option<String>> {
+    let _lock = enrollment_lock(root)?;
+    setup_account_locked(root, credentials)
+}
+
+fn setup_account_locked(root: &Path, credentials: &Credentials) -> Result<Option<String>> {
     private_root(root)?;
     ensure!(account(root)?.is_none(), "owner account already exists");
     ensure!(valid_username(&credentials.username), "invalid username");
@@ -142,6 +280,11 @@ pub(crate) fn setup_account(root: &Path, credentials: &Credentials) -> Result<Op
     temp.persist_noclobber(root.join(ACCOUNT))
         .map_err(|_| anyhow::anyhow!("could not publish the new owner account"))?;
     fs::File::open(root)?.sync_all()?;
+    // The durable account is the one-time-use boundary. Cleanup is best effort:
+    // a lost cleanup cannot authorize a second account.
+    if fs::remove_file(root.join(ENROLLMENT_RECORD)).is_ok() {
+        let _ = fs::File::open(root).and_then(|directory| directory.sync_all());
+    }
     Ok(generated)
 }
 
@@ -223,6 +366,99 @@ mod tests {
             root.path().join(ACCOUNT).metadata().unwrap().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn enrolled_setup_is_separate_from_api_key_and_reissue_invalidates_old_proof() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let creds = Credentials {
+            username: "owner".into(),
+            password: None,
+            generate: true,
+        };
+        let first = issue_enrollment(root).unwrap();
+        assert!(matches!(setup(root).unwrap(), Setup::Enrollment));
+        let second = issue_enrollment(root).unwrap();
+        assert_ne!(first, second);
+        assert!(
+            !fs::read_to_string(root.join(ENROLLMENT_RECORD))
+                .unwrap()
+                .contains(&second)
+        );
+        assert_eq!(
+            root.join(ENROLLMENT_RECORD).metadata().unwrap().mode() & 0o777,
+            0o600
+        );
+        for proof in ["", first.as_str()] {
+            assert!(matches!(
+                setup_browser_account(root, &creds, true, proof),
+                Err(BrowserSetupError::Unauthorized)
+            ));
+        }
+        assert!(account(root).unwrap().is_none());
+        let mut record: Enrollment =
+            serde_json::from_reader(fs::File::open(root.join(ENROLLMENT_RECORD)).unwrap()).unwrap();
+        record.expires_at = unix_seconds().unwrap().saturating_sub(1);
+        record.issued_at = record.expires_at.saturating_sub(ENROLLMENT_TTL);
+        fs::write(
+            root.join(ENROLLMENT_RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            setup_browser_account(root, &creds, true, &second),
+            Err(BrowserSetupError::Unauthorized)
+        ));
+        assert!(matches!(setup(root).unwrap(), Setup::Enrollment));
+        let code = issue_enrollment(root).unwrap();
+        let password = setup_browser_account(root, &creds, false, &code)
+            .unwrap()
+            .unwrap();
+        assert!(verify(root, "owner", &password).unwrap());
+        assert!(!root.join(ENROLLMENT_RECORD).exists());
+        assert!(matches!(
+            setup_browser_account(root, &creds, true, &code),
+            Err(BrowserSetupError::AccountExists)
+        ));
+        assert!(issue_enrollment(root).is_err());
+    }
+
+    #[test]
+    fn enrollment_requires_one_owner_and_missing_proof_cannot_restore_api_key_setup() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let code = issue_enrollment(root).unwrap();
+        fs::remove_file(root.join(ENROLLMENT_RECORD)).unwrap();
+        let creds = Credentials {
+            username: "owner".into(),
+            password: None,
+            generate: true,
+        };
+        assert!(matches!(setup(root).unwrap(), Setup::Enrollment));
+        assert!(matches!(
+            setup_browser_account(root, &creds, true, &code),
+            Err(BrowserSetupError::Unauthorized)
+        ));
+        let code = issue_enrollment(root).unwrap();
+        std::thread::scope(|scope| {
+            let attempt = || setup_browser_account(root, &creds, false, &code);
+            let a = scope.spawn(attempt);
+            let b = scope.spawn(attempt);
+            let results = [a.join().unwrap(), b.join().unwrap()];
+            assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+            assert_eq!(
+                results
+                    .iter()
+                    .filter(|r| matches!(r, Err(BrowserSetupError::AccountExists)))
+                    .count(),
+                1
+            );
+        });
     }
 
     #[test]

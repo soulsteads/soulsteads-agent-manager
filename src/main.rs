@@ -95,6 +95,8 @@ enum Command {
         #[arg(long, default_value_t = 7810, value_parser = clap::value_parser!(u16).range(1..))]
         port: u16,
     },
+    /// Print a one-time owner enrollment code on the private host terminal.
+    AccountEnrollment { root: PathBuf },
     /// Create the first console owner in an existing private Manager directory.
     AccountSetup {
         root: PathBuf,
@@ -171,6 +173,16 @@ async fn main() -> Result<()> {
             output,
             edit,
         } => policy_edit::stage(&node, &policy, &resource, &expected_sha256, &output, edit)?,
+        Command::AccountEnrollment { root } => {
+            use std::io::IsTerminal;
+            ensure!(
+                std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+                "issue enrollment only in a private terminal"
+            );
+            let code = owner::issue_enrollment(&root)?;
+            println!("One-time enrollment code (valid for 30 minutes): {code}");
+            println!("Enter the code in the Manager web console to create your owner account.");
+        }
         Command::AccountSetup {
             root,
             username,
@@ -180,7 +192,7 @@ async fn main() -> Result<()> {
             ensure!(
                 matches!(
                     owner::setup(&root)?,
-                    owner::Setup::Legacy | owner::Setup::Required
+                    owner::Setup::Legacy | owner::Setup::Required | owner::Setup::Enrollment
                 ),
                 "owner account already exists"
             );

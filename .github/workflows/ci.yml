@@ -42,6 +42,15 @@ jobs:
       - run: python3 tests/fleet.py
       - run: python3 tests/owner_cli.py
       - run: python3 tests/install.py
+      - name: Verify real owner enrollment and sign-in in Chromium
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/manager-browser" --ignore-scripts --no-audit --no-fund playwright@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/owner-browser.cjs
       - name: Verify owner-confirmed Messaging installation through the real API
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash

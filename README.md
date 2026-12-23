@@ -19,7 +19,7 @@ Each machine decides what you can see and control. Your agents keep running with
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-Open the printed address in a browser on the same machine. If it asks for an access key, use the private key file named by the installer; if it offers to create an owner account, use that form. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
+Open the printed address in a browser on the same machine. If the console asks for a one-time enrollment code, run the command printed by the installer on the Manager host, enter the code and create your owner login. Then sign in with your username and password. Older installations may use the existing private access or setup key instead. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
 
 **Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
 

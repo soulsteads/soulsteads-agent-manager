@@ -537,24 +537,28 @@ async fn owner_setup(
     headers: axum::http::HeaderMap,
     Json(credentials): Json<owner::Credentials>,
 ) -> Result<Json<Value>, Code> {
-    if !legacy_bearer(&app, &headers) {
-        return Err(Code::UNAUTHORIZED);
-    }
-    if matches!(
-        owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?,
-        owner::Setup::Account
-    ) {
-        return Err(Code::CONFLICT);
-    }
+    let legacy_key_valid = legacy_bearer(&app, &headers);
+    let proof = headers
+        .get("authorization")
+        .and_then(|header| header.to_str().ok())
+        .and_then(|header| header.strip_prefix("Bearer "))
+        .filter(|proof| proof.len() <= 128)
+        .unwrap_or_default()
+        .to_owned();
     let slot = owner_auth_slot(&app, false)?;
     let root = app.root.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _keep_slot = slot;
-        owner::setup_account(&root, &credentials)
+        owner::setup_browser_account(&root, &credentials, legacy_key_valid, &proof)
     })
     .await
     .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
-    let password = result.map_err(|_| Code::BAD_REQUEST)?;
+    let password = result.map_err(|error| match error {
+        owner::BrowserSetupError::Unauthorized => Code::UNAUTHORIZED,
+        owner::BrowserSetupError::AccountExists => Code::CONFLICT,
+        owner::BrowserSetupError::Unavailable => Code::SERVICE_UNAVAILABLE,
+        owner::BrowserSetupError::InvalidCredentials => Code::BAD_REQUEST,
+    })?;
     Ok(Json(json!({"generated_password": password})))
 }
 

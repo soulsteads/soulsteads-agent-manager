@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import subprocess
 import tempfile
 import termios
 import time
@@ -73,4 +74,10 @@ def run(root, generate):
 for generated in (False, True):
     with tempfile.TemporaryDirectory(prefix="manager-owner-cli-") as tmp:
         run(Path(tmp), generated)
-print("Owner CLI setup passed (masked chosen password + one-time generated password).")
+with tempfile.TemporaryDirectory(prefix="manager-enrollment-cli-") as tmp:
+    root = Path(tmp)
+    refused = subprocess.run([BIN, "account-enrollment", str(root)], input=b"",
+                             capture_output=True)
+    assert refused.returncode != 0 and not (root / "owner-enrollment-required").exists()
+    assert b"One-time enrollment code" not in refused.stdout
+print("Owner CLI setup passed (masked chosen password, one-time generated password, and non-terminal enrollment refusal).")

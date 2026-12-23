@@ -3197,20 +3197,21 @@
   };
   function showAuth(mode) {
     authMode = mode;
-    const setup = mode === "required" || mode === "enroll";
+    const setup = mode === "required" || mode === "enroll" || mode === "enrollment";
     const account = mode === "account";
     const withKey = setup || mode === "legacy";
     $("key-field").hidden = !withKey;
     $("key").required = withKey;
-    $("key-label").textContent = setup ? "Private setup key" : "Access key";
+    $("key-label").textContent = mode === "enrollment" ? "One-time enrollment code" : setup ? "Private setup key" : "Access key";
     $("username-field").hidden = !(setup || account);
     $("owner-username").required = setup || account;
     $("generate-field").hidden = !setup;
     $("owner-generate").checked = false;
     $("generated-field").hidden = true;
     $("generated-password").value = "";
-    $("signin-intro").textContent = setup
-      ? "Create the owner account. Enter the private setup key from this Manager's host."
+    $("signin-intro").textContent = mode === "enrollment"
+      ? "Create the owner account. Run account-enrollment on the Manager host to obtain a private, one-time enrollment code (valid for 30 minutes)."
+      : setup ? "Create the owner account. Enter the private setup key from this Manager's host."
       : "Sign in to view your private Agent inventory.";
     $("signin-submit").textContent = setup ? "Create account" : "Sign in";
     $("signin-submit").hidden = false;
@@ -3219,7 +3220,7 @@
     toggleGenerated();
   }
   function toggleGenerated() {
-    const setup = authMode === "required" || authMode === "enroll";
+    const setup = authMode === "required" || authMode === "enroll" || authMode === "enrollment";
     const needed = authMode === "account" || (setup && !$("owner-generate").checked);
     const password = $("owner-password");
     $("password-field").hidden = !needed;
@@ -3279,7 +3280,7 @@
     await authReady;
     if (busy) return;
     const legacy = authMode === "legacy";
-    const setup = authMode === "required" || authMode === "enroll";
+    const setup = authMode === "required" || authMode === "enroll" || authMode === "enrollment";
     if ((legacy || setup) && !typedKey) return;
     if (!legacy && !setup && authMode !== "account") return;
     const username = $("owner-username").value.trim();
@@ -3317,7 +3318,9 @@
         : error.message === "409"
           ? "Sign in with your username and password."
           : setup
-            ? "Account setup did not complete. Check the setup key and use a valid username and a password of at least 15 characters."
+            ? authMode === "enrollment"
+              ? "Account setup did not complete. Check the one-time enrollment code or issue a new one on the host. Use a valid username and a password of at least 15 characters."
+              : "Account setup did not complete. Check the setup key and use a valid username and a password of at least 15 characters."
             : legacy ? "Could not sign in. Try again." : "Username or password not accepted.";
       return;
     } finally {

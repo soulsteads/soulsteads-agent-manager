@@ -124,7 +124,9 @@ HELP
         cp -R "$release/LICENSE" "$release/NOTICE" "$release/dependency-notices" "$state/notices/"
     fi
     openssl rand -hex 32 > "$state/key"
-    if "$exe" account-setup --help >/dev/null 2>&1; then
+    if "$exe" account-enrollment --help >/dev/null 2>&1; then
+        : > "$state/owner-enrollment-required"
+    elif "$exe" account-setup --help >/dev/null 2>&1; then
         : > "$state/owner-setup-required"
     fi
     printf '[[machine]]\nid = "local"\nlocal = "%s/node.toml"\n' "$state" > "$state/fleet.toml"
@@ -190,7 +192,11 @@ PLIST
             sleep 4
             if final_pid=$(job_pid) && [[ $final_pid == "$pid" ]] &&
                 status_is / 200 && status_is /api/fleet 401; then
-                if [[ -f $state/owner-setup-required ]]; then
+                if [[ -f $state/owner-enrollment-required ]]; then
+                    printf 'Open %s/ to create your account. On the Manager host, run:\n' "$url"
+                    printf '  %s account-enrollment %s\n' "$exe" "$state"
+                    printf 'Enter the one-time code in the web UI. For terminal setup: %s account-setup %s\n' "$exe" "$state"
+                elif [[ -f $state/owner-setup-required ]]; then
                     printf 'Open %s/ to create your account. The private setup key is stored in %s/key.\n' "$url" "$state"
                     printf 'For local terminal setup: %s account-setup %s\n' "$exe" "$state"
                 else
