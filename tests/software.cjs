@@ -107,6 +107,14 @@ local='${join(root, "offline.toml")}'
         ? "The staged archive is missing, unsupported, or differs from the reviewed release."
         : "The local Messaging installation status is unavailable.";
       await page.getByText(expected, { exact: true }).waitFor();
+      const messaging = cards.filter({ has: page.getByRole("heading", { name: "Messaging", exact: true }) });
+      if (process.platform === "linux" && ["x64", "arm64"].includes(process.arch)) {
+        assert.equal(await messaging.getByRole("link", { name: "Stage the exact catalog release" }).getAttribute("href"),
+          "https://github.com/soulsteads/soulsteads-agent-messaging/releases/tag/v0.7.0");
+        assert.equal(await messaging.getByRole("link", { name: "How to enroll a staged archive" }).getAttribute("href"),
+          "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#observe-the-selected-local-install-in-manager");
+      }
+      assert.equal(await messaging.getByRole("link", { name: /^Setup and usage/ }).count(), 0);
       assert.deepEqual(readdirSync(join(root, "messaging-install")), []);
       await page.getByRole("button", { name: "Open managed Skillstore install" }).click();
       await page.getByRole("heading", { name: "Install Skillstore", exact: true }).waitFor();

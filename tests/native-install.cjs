@@ -191,6 +191,17 @@ async function main() {
         assert.deepEqual(readdirSync(dest), []);
         await confirm.click();
         await page.getByText("Workboard binary and receipt verified.", { exact: false }).waitFor({ timeout: 60000 });
+        const setup = page.getByRole("link", { name: "Setup and usage for v0.5.0", exact: true });
+        await setup.waitFor();
+        await page.getByText("Package: Workboard v0.5.0, binary and receipt checked.").waitFor();
+        await page.getByText("Service and app readiness: not checked by the installer.").waitFor();
+        await page.getByText("No enrolled service reported on this machine.", { exact: false }).waitFor();
+        assert.equal(await setup.getAttribute("href"),
+          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/README.md");
+        await page.getByRole("button", { name: "Check local Workboard install" }).click();
+        await page.getByText("Installed binary matches its recorded receipt.", { exact: false }).waitFor();
+        assert.equal(await setup.getAttribute("href"),
+          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/README.md");
       } else {
         const approved = await review(kind);
         assert.equal(approved.release, version);
