@@ -6,7 +6,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const { randomBytes } = require("node:crypto");
-const { mkdtempSync, writeFileSync, mkdirSync, copyFileSync, rmSync, readdirSync, readFileSync } = require("node:fs");
+const { mkdtempSync, writeFileSync, mkdirSync, copyFileSync, rmSync, readdirSync, readFileSync, statSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve, basename } = require("node:path");
 const assert = require("node:assert/strict");
@@ -20,6 +20,93 @@ const candidates = [
   ["computer", "Agent Computer", "v0.2.0", "soulsteads-agent-computer-v0.2.0", "agent-computer"],
   ["acp", "ACP", "v0.2.0", "soulsteads-acp-v0.2.0", "soulsteads-acp"],
 ];
+
+// Qualify the installed Workboard package separately from Manager's receipt.
+// This is the released product's *local* setup contract, not managed setup or
+// service activation. No systemd, external account, or real model is needed.
+async function verifyWorkboardSetup(binary, fixtureRoot) {
+  const home = join(fixtureRoot, "workboard-owner");
+  mkdirSync(home, { mode: 0o700 });
+  const database = join(home, "workboard.sqlite3");
+  const env = { HOME: home, PATH: "/usr/bin:/bin" };
+  const setup = () => {
+    const command = spawnSync(binary, ["--db", database, "setup"], {
+      env, cwd: home, encoding: "utf8", timeout: 10000,
+    });
+    // Avoid including stdout or stderr (the first response includes a key).
+    assert.equal(command.status, 0, "released Workboard setup failed");
+    try { return JSON.parse(command.stdout); }
+    catch { assert.fail("released Workboard setup did not return JSON"); }
+  };
+  const initial = setup();
+  assert.equal(initial.created, true);
+  assert.equal(initial.project, "LOCAL");
+  assert.ok(typeof initial.api_key === "string" && initial.api_key.length > 0, "setup returned no key");
+  assert.equal(statSync(database).mode & 0o777, 0o600);
+  const key = initial.api_key;
+
+  async function withBoard(check) {
+    // Port zero lets the actual process reserve a free loopback port. Only
+    // send the disposable key to the address emitted by this exact process.
+    const process = spawn(binary, ["--db", database, "web", "--listen", "127.0.0.1:0"], {
+      env, cwd: home, stdio: ["ignore", "ignore", "pipe"],
+    });
+    const lines = createInterface({ input: process.stderr });
+    let timer;
+    const exit = once(process, "exit");
+    try {
+      const [line] = await Promise.race([
+        once(lines, "line"),
+        exit.then(() => { throw Error("released Workboard exited before reporting readiness"); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Error("Workboard startup timed out")), 10000); }),
+      ]);
+      const match = /^Agent Workboard · (http:\/\/127\.0\.0\.1:[1-9][0-9]*) · API key required$/.exec(line);
+      assert.ok(match, "released Workboard did not report a loopback address");
+      clearTimeout(timer);
+      const url = match[1];
+      const send = (command, credential = key) => fetch(url + "/api/commands", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+        headers: { Authorization: "Bearer " + credential, "Content-Type": "application/json" },
+        body: JSON.stringify(command),
+      });
+      const dashboard = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
+      assert.equal(dashboard.status, 200);
+      await dashboard.arrayBuffer();
+      return await check(send);
+    } finally {
+      clearTimeout(timer);
+      lines.close();
+      if (process.exitCode === null && process.signalCode === null) {
+        process.kill("SIGINT");
+        const force = setTimeout(() => process.kill("SIGKILL"), 5000);
+        try { await exit; } finally { clearTimeout(force); }
+      }
+    }
+  }
+  const title = "First issue after Manager installation";
+  const issue = await withBoard(async send => {
+    const rejected = await send({ op: "project_list" }, "disposable-invalid-key");
+    assert.equal(rejected.status, 401);
+    await rejected.arrayBuffer();
+    const created = await send({ op: "issue_create", project: "LOCAL", kind: "task", title });
+    assert.equal(created.status, 200);
+    const result = await created.json();
+    assert.equal(result.title, title);
+    assert.equal(result.key, "LOCAL-1");
+    return result.key;
+  });
+  const repeat = setup();
+  assert.equal(repeat.created, false);
+  assert.ok(!Object.hasOwn(repeat, "api_key"), "reopening existing board unexpectedly issued a key");
+  await withBoard(async send => {
+    const reply = await send({ op: "issue_get", key: issue });
+    assert.equal(reply.status, 200);
+    const body = await reply.json();
+    assert.equal(body.issue.title, title);
+    assert.equal(body.issue.key, issue);
+  });
+  console.log("workboard: released setup, authenticated first issue, repeated setup and restart verified on the installed binary");
+}
 
 async function main() {
   const products = candidates.filter(([kind]) => process.env[kind.toUpperCase() + "_ARCHIVE"]);
@@ -128,6 +215,7 @@ async function main() {
       assert.equal(command.status, 0, kind + ": " + command.stderr);
       assert(command.stdout.includes(version.slice(1)), kind + ": " + command.stdout);
       console.log(kind + ": pinned archive, owner confirmation, receipt and binary version verified");
+      if (kind === "workboard") await verifyWorkboardSetup(join(installed, binary), root);
     }
   } finally {
     await browser?.close();

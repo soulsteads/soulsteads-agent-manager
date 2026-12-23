@@ -150,6 +150,14 @@ set `WORKBOARD_ARCHIVE`, `ROUTER_ARCHIVE`, `HARNESS_ARCHIVE` and `MANAGER_BIN`,
 then `node tests/native-install.cjs`. Optionally supply `GATEWAY_ARCHIVE`,
 `FORGE_ARCHIVE`, `COMPUTER_ARCHIVE` and `ACP_ARCHIVE`. Add `NATIVE_BROWSER=1` to test Workboard
 confirmation through actual Chromium with Playwright.
+The Workboard portion also invokes the **installed** v0.5.0 binary's own
+`setup` against a disposable private database, opens its independent loopback
+HTTP dashboard, rejects an invalid key, creates an authenticated issue, then
+reopens the same issue with the original key after a foreground restart.
+This proves the installed package is usable without a second download. It is
+not a browser sign-in test or an automated Manager setup, service or restart
+feature; setup and process lifecycle in this fixture are deliberately local
+owner operations.
 
 Stable Python products (Home and Skillstore) need a separate reviewed offline
 environment adapter, self-upgrade of Manager needs a separate recovery-safe
