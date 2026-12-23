@@ -95,8 +95,12 @@ local='${join(root, "offline.toml")}'
       await page.getByRole("heading", { name: "harness-local", exact: true }).waitFor();
       await page.getByRole("button", { name: "Back to results" }).click();
       await page.getByRole("heading", { name: "Software", exact: true }).waitFor();
-      if (await page.getByRole("button", { name: "Filters", exact: true }).isVisible())
-        await page.getByRole("button", { name: "Filters", exact: true }).click();
+      if (width < 600) {
+        const filters = page.getByRole("button", { name: /^Filters(?: \(\d+\))?$/ });
+        await filters.waitFor({ state: "visible" });
+        if (await filters.getAttribute("aria-expanded") === "false") await filters.click();
+      }
+      await page.locator('#machine option[value="west"]').waitFor({ state: "attached" });
       await page.getByLabel("Machine", { exact: true }).selectOption("west");
       await page.getByText("west / forge-west · Path present", { exact: true }).waitFor();
       assert.equal(await page.getByText("east / harness-local", { exact: false }).count(), 0);
