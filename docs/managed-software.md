@@ -167,6 +167,41 @@ separate. New binary installations here do not create databases, manage
 credentials, configure model endpoints, create services, or verify running
 applications; full setup and remote install remain follow-up work.
 
+### Stable Python package qualification (not a Manager install)
+
+The offline release fixture qualifies published [Home v0.4.0](https://github.com/soulsteads/soulsteads-agent-home/releases/tag/v0.4.0) (base wheel) and [Skillstore v0.3.0](https://github.com/soulsteads/soulsteads-agent-skillstore/releases/tag/v0.3.0) (stable Python archive). Download these exact files from their releases, then run as an ordinary Linux x86-64 user with CPython 3.12:
+
+```sh
+python3.12 tests/stable-python-release.py \
+  --home-wheel ./soulsteads-0.4.0-py3-none-any.whl \
+  --skillstore-archive ./soulsteads-agent-skillstore-0.3.0-linux-amd64.tar.gz
+```
+
+The fixture verifies exact release lengths and SHA-256 digests, extracts only
+the two pinned Skillstore and PyYAML 6.0.3 wheel members, and installs both
+products in separate disposable environments with an empty temporary home,
+hash-required offline pip and no dependency resolution. It verifies
+distribution versions, compiled PyYAML, and both released CLI help entrypoints.
+Home's optional Hermes, settings and Vault extras are not installed.
+
+Both pip-generated console scripts embed the original environment path and
+stop working after a stage-to-final directory rename. Invoking the relocated
+environment's Python with the isolated fixed CLI entrypoint still works in
+this fixture. This is not a Manager launcher or a general relocation guarantee.
+
+For [#33](https://github.com/soulsteads/soulsteads-agent-manager/issues/33),
+a future browser-confirmed adapter must bind a specific host-approved
+CPython executable and platform/version to the review, pin every mandatory
+dependency wheel, publish a working final launcher and environment without
+overwriting an existing installation, and recheck the private destination
+and interpreter before publication. It must retain a receipt for the entire
+environment and use cleanup that cannot delete an unrelated path.
+Do not run the bundled shell installer merely because its archive verifies.
+Manager installation is not demonstrated by this fixture; ARM64, macOS,
+remote installation, optional extras and product setup/readiness remain
+unverified. No providers, credentials or services are configured or started.
+
+
 ## Approach for managed upgrades
 
 Add a product-specific adapter only after its fresh install, upgrade and recovery can be demonstrated on a disposable host. Manager should remain optional: products retain their own installers, services, credentials, UI, and data.
