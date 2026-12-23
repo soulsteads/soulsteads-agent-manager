@@ -146,7 +146,10 @@ or configure network credentials.
 
 When the staged archive is absent or rejected, Software links to the exact
 catalog release and the local enrollment instructions, not to a generic
-latest release that may be incompatible with the adapter. After a confirmed
+latest release that may be incompatible with the adapter. The observation
+also distinguishes unsupported host or unverified glibc prerequisites,
+missing or rejected archive, and unavailable private destination; the
+expected archive is a pinned filename, not a browser-supplied path. After a confirmed
 install or matching receipt it displays the package version and a separate
 configuration/runtime checklist, with a setup guide for the matching release.
 Registered units on the selected machine are explicitly separate observations;

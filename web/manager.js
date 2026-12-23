@@ -2520,8 +2520,13 @@
               steps.append(el("li", "No enrolled service reported on this machine. Register it after the product's own setup."));
             }
           }
-          guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine. Check the local receipt first; verify the app independently before relying on it.`),
-            steps, softwareExternal(`Setup and usage for ${version}`, url + "/blob/" + entry.tag + "/README.md"));
+          const setupGuide = {
+            messaging: "docs/PRIVATE-WORKSPACE.md#quickstart-private-browser-no-chat-bot",
+            workboard: "docs/operations.md#quickstart-options",
+            router: "docs/SETUP.md#quickstart-with-a-release-binary",
+          }[entry.kind] || "README.md";
+          guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine using the binary from the receipt. Verify the app independently before relying on it.`),
+            steps, softwareExternal(`Setup and usage for ${version}`, url + "/blob/" + entry.tag + "/" + setupGuide));
         };
         const base = !target ? "" : entry.kind === "messaging"
           ? `messaging-install/${encodeURIComponent(target.id)}`
@@ -2607,6 +2612,21 @@
               existing_unverified: "A versioned destination exists but does not match a valid receipt. Review it locally before any install.",
             };
             status.textContent = descriptions[result.outcome] || descriptions.unavailable;
+            const details = {
+              unsupported_host: " This native installer supports Linux x86-64 and ARM64 only.",
+              unsupported_libc: " The required glibc version could not be verified on this machine.",
+              root_unavailable: " The enrolled installation parent is unavailable or is not an existing canonical private directory.",
+              archive_missing: " The enrolled archive path is missing. Ask the host owner to stage the matching package.",
+              archive_invalid: " The enrolled archive could not be verified against its pinned name, length and checksum.",
+              destination_unavailable: " The versioned destination could not be inspected. Review it locally before continuing.",
+            };
+            if (Object.hasOwn(details, result.detail)) status.append(details[result.detail]);
+            if (result.detail === "unsupported_libc" && Number.isInteger(result.min_glibc_minor) &&
+                result.min_glibc_minor >= 0 && result.min_glibc_minor < 1000)
+              status.append(` Requires glibc 2.${result.min_glibc_minor} or newer.`);
+            if ((result.outcome === "not_enrolled" || result.outcome === "archive_rejected") &&
+                /^[A-Za-z0-9_.-]+\.tar\.gz$/.test(result.expected_asset || ""))
+              status.append(" Expected archive: ", el("code", result.expected_asset));
             if (result.outcome === "not_enrolled" || result.outcome === "archive_rejected") stageGuide();
             if (result.outcome === "receipt_matches") nextSetup(result.release);
             if (result.outcome === "archive_verified" && /^[a-f0-9]{64}$/.test(result.archive_sha256 || "") && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(result.release || "")) {

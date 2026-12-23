@@ -171,6 +171,8 @@ async function main() {
       assert.equal(observed.outcome, "archive_verified", kind);
       assert.equal(observed.install_granted, true);
       assert.equal(observed.release, version);
+      assert.equal(observed.expected_asset, basename(process.env[kind.toUpperCase() + "_ARCHIVE"]));
+      assert.equal(observed.detail, null);
       if (kind === "workboard" && process.env.NATIVE_BROWSER === "1") {
         const { chromium } = require("playwright");
         browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined });
@@ -197,11 +199,11 @@ async function main() {
         await page.getByText("Service and app readiness: not checked by the installer.").waitFor();
         await page.getByText("No enrolled service reported on this machine.", { exact: false }).waitFor();
         assert.equal(await setup.getAttribute("href"),
-          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/README.md");
+          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/docs/operations.md#quickstart-options");
         await page.getByRole("button", { name: "Check local Workboard install" }).click();
         await page.getByText("Installed binary matches its recorded receipt.", { exact: false }).waitFor();
         assert.equal(await setup.getAttribute("href"),
-          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/README.md");
+          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/docs/operations.md#quickstart-options");
       } else {
         const approved = await review(kind);
         assert.equal(approved.release, version);
