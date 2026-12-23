@@ -77,6 +77,8 @@ jobs:
           download_verified 'https://github.com/soulsteads/soulsteads-agent-workboard/releases/download/v0.5.0/soulsteads-agent-workboard-linux-x86_64.tar.gz' "$WORKBOARD_ARCHIVE" '24df7ab7f52292b6a3bcff2b7483242bde33898a4f176368b05e63d3fe688a01'
           export ROUTER_ARCHIVE="$RUNNER_TEMP/soulsteads-model-router-linux-x86_64.tar.gz"
           download_verified 'https://github.com/soulsteads/soulsteads-model-router/releases/download/v0.4.0/soulsteads-model-router-linux-x86_64.tar.gz' "$ROUTER_ARCHIVE" '4ae3759de6bf6fbe5d66047978ea5d9508adbf86e270042d8dc62b013d2aef4c'
+          export ROUTER_SETUP_SCRIPT="$RUNNER_TEMP/router-v0.4.0-setup.sh"
+          download_verified 'https://raw.githubusercontent.com/soulsteads/soulsteads-model-router/c4763cb5c7d020fcd781a54b7606cbc74414d723/install.sh' "$ROUTER_SETUP_SCRIPT" '85476d3cf3ed705641118a75000d90b4ddf2e65f85891387fc94bc588c94af94'
           export HARNESS_ARCHIVE="$RUNNER_TEMP/soulsteads-harness-0.2.0-linux-amd64.tar.gz"
           download_verified 'https://github.com/soulsteads/soulsteads-agent-harness/releases/download/v0.2.0/soulsteads-harness-0.2.0-linux-amd64.tar.gz' "$HARNESS_ARCHIVE" '7e5fc14a871b8119b8a6269049757813a1dd38e39c17e2439dea3700b6bb7e91'
           export GATEWAY_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-gateway-linux-x86_64.tar.gz"

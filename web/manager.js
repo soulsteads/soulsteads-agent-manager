@@ -2523,10 +2523,16 @@
           const setupGuide = {
             messaging: "docs/PRIVATE-WORKSPACE.md#quickstart-private-browser-no-chat-bot",
             workboard: "docs/operations.md#quickstart-options",
-            router: "docs/SETUP.md#quickstart-with-a-release-binary",
           }[entry.kind] || "README.md";
-          guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine using the binary from the receipt. Verify the app independently before relying on it.`),
-            steps, softwareExternal(`Setup and usage for ${version}`, url + "/blob/" + entry.tag + "/" + setupGuide));
+          guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine using the binary from the receipt. Verify the app independently before relying on it.`), steps);
+          if (entry.kind === "router" && version === "v0.4.0") {
+            guidance.append(text("This released Router requires an already running same-host OpenAI-compatible model server. It cannot initialize an empty model catalog."),
+              text("On the selected host, use install-receipt.json in the enrolled versioned directory. Append /soulsteads-router to its install_directory and pass that absolute path with --binary. Do not rely on PATH or use --download."),
+              softwareExternal("Set up the installed Model Router v0.4.0", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-model-router-v040"),
+              softwareExternal("Review the tagged Router setup script", url + "/blob/v0.4.0/install.sh"));
+          } else {
+            guidance.append(softwareExternal(`Setup and usage for ${version}`, url + "/blob/" + entry.tag + "/" + setupGuide));
+          }
         };
         const base = !target ? "" : entry.kind === "messaging"
           ? `messaging-install/${encodeURIComponent(target.id)}`
