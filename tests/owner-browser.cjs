@@ -69,6 +69,11 @@ async function go() {
       await page.goto(url);
       const enroll = page.getByRole("button", { name: "Create account", exact: true });
       await enroll.waitFor();
+      await page.getByRole("heading", { name: "Create the first owner account", exact: true }).waitFor();
+      if (enrollment) {
+        await page.getByText("Where to find the enrollment code", { exact: true }).click();
+        await page.getByText("Run account-enrollment using the command printed by the installer", { exact: false }).waitFor();
+      }
       await page.getByLabel(enrollment ? "One-time enrollment code" : "Private setup key").fill(proof);
       await page.getByLabel("Username", { exact: true }).fill("owner");
       let password = "disposable chosen " + randomBytes(8).toString("hex");
@@ -85,6 +90,8 @@ async function go() {
       }
       const signIn = page.getByRole("button", { name: "Sign in", exact: true });
       await signIn.waitFor();
+      await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
+      assert.equal(await page.locator("#enrollment-help").isVisible(),false);
       const file = path.join(root, "owner-account.json");
       const record = fs.readFileSync(file, "utf8");
       assert.ok(JSON.parse(record).hash.startsWith("$argon2id$"));

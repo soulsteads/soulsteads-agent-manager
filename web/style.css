@@ -226,8 +226,22 @@ dialog,
   margin: 0 0 3px;
 }
 
+.signin-heading {
+  margin: 18px 0 6px;
+  font-size: 1.2rem;
+}
+
 .signin-intro {
-  margin: 20px 0 18px;
+  margin: 0 0 18px;
+}
+
+#enrollment-help {
+  margin: 8px 0;
+  font-size: .9rem;
+}
+
+#enrollment-help summary {
+  cursor: pointer;
 }
 
 #signin input,

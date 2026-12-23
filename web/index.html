@@ -31,10 +31,15 @@
             <h1>Agent Manager</h1>
           </div>
         </div>
+        <h2 id="owner-heading" class="signin-heading">Sign in</h2>
         <p id="signin-intro" class="signin-intro">Sign in to view your private Agent inventory.</p>
         <div id="key-field">
           <label for="key" id="key-label">Access key</label>
           <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
+          <details id="enrollment-help" hidden>
+            <summary>Where to find the enrollment code</summary>
+            <p>Run <code>account-enrollment</code> using the command printed by the installer, in a private terminal on the Manager host. The one-time code is valid for 30 minutes.</p>
+          </details>
         </div>
         <div id="username-field" hidden>
           <label for="owner-username">Username</label>

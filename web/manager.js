@@ -3203,6 +3203,9 @@
     $("key-field").hidden = !withKey;
     $("key").required = withKey;
     $("key-label").textContent = mode === "enrollment" ? "One-time enrollment code" : setup ? "Private setup key" : "Access key";
+    $("owner-heading").textContent = setup ? "Create the first owner account" : "Sign in";
+    $("enrollment-help").hidden = mode !== "enrollment";
+    $("enrollment-help").open = false;
     $("username-field").hidden = !(setup || account);
     $("owner-username").required = setup || account;
     $("generate-field").hidden = !setup;
@@ -3210,7 +3213,7 @@
     $("generated-field").hidden = true;
     $("generated-password").value = "";
     $("signin-intro").textContent = mode === "enrollment"
-      ? "Create the owner account. Run account-enrollment on the Manager host to obtain a private, one-time enrollment code (valid for 30 minutes)."
+      ? "Enter the one-time enrollment code from the Manager host to create your username and password."
       : setup ? "Create the owner account. Enter the private setup key from this Manager's host."
       : "Sign in to view your private Agent inventory.";
     $("signin-submit").textContent = setup ? "Create account" : "Sign in";
