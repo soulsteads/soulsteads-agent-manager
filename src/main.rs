@@ -271,6 +271,9 @@ async fn main() -> Result<()> {
                 node::Request::SkillstoreInstall { node, request } => {
                     serde_json::to_string(&node::skillstore_install(&config, &node, request)?)?
                 }
+                node::Request::WorkboardInstall { node, request } => {
+                    serde_json::to_string(&node::workboard_install::run(&config, &node, request)?)?
+                }
                 node::Request::HermesSkillstorePlugin {
                     node,
                     profile,

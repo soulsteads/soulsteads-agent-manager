@@ -5,12 +5,15 @@ mod skillstore_backup;
 use crate::{
     disk::{MachineReport, Sample, Store as StorageStore},
     messaging_artifact::NativeProduct,
-    node::Request as NodeRequest,
+    node::{
+        Request as NodeRequest,
+        workboard_install::{Operation as WorkboardOperation, Outcome as WorkboardOutcome},
+    },
     owner,
     skillstore_install::{
         Operation as InstallOperation, Outcome as InstallOutcome, Reply as InstallReply,
     },
-    transport::{Fleet, valid_revision},
+    transport::{Fleet, Machine, valid_revision},
     vault::{self, SshRefusal, Vault},
 };
 use anyhow::{Context, Result, ensure};
@@ -77,7 +80,20 @@ struct PendingNativeReview {
     node: String,
     expires: std::time::Instant,
     product: NativeProduct,
-    review: crate::node::NativeReview,
+    review: NativeReview,
+}
+
+enum NativeReview {
+    Local(crate::node::NativeReview),
+    WorkboardSsh {
+        revision: String,
+        vault_session: Option<uuid::Uuid>,
+    },
+}
+
+enum NativeTarget<'a> {
+    Local(PathBuf),
+    WorkboardSsh(&'a Machine),
 }
 
 #[derive(serde::Deserialize)]
@@ -105,7 +121,11 @@ fn native_owner_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
-fn native_local_policy(app: &App, node: &str) -> Result<PathBuf, Code> {
+fn native_target<'a>(
+    app: &'a App,
+    node: &str,
+    product: NativeProduct,
+) -> Result<NativeTarget<'a>, Code> {
     let machine = app
         .fleet
         .machine
@@ -113,51 +133,90 @@ fn native_local_policy(app: &App, node: &str) -> Result<PathBuf, Code> {
         .find(|m| m.id == node)
         .ok_or(Code::NOT_FOUND)?;
     if machine.ssh.is_some() || machine.vault_ssh.is_some() {
-        return Err(Code::FORBIDDEN);
+        return if product == NativeProduct::Workboard {
+            Ok(NativeTarget::WorkboardSsh(machine))
+        } else {
+            Err(Code::FORBIDDEN)
+        };
     }
-    machine.local.clone().ok_or(Code::FORBIDDEN)
+    machine
+        .local
+        .clone()
+        .map(NativeTarget::Local)
+        .ok_or(Code::FORBIDDEN)
 }
 
 async fn messaging_install_preview(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     headers: axum::http::HeaderMap,
     axum::extract::Path(node): axum::extract::Path<String>,
     Json(_): Json<NativePreview>,
 ) -> Result<Json<Value>, Code> {
-    native_install_preview_inner(app, headers, node, NativeProduct::Messaging).await
+    native_install_preview_inner(app, session, headers, node, NativeProduct::Messaging).await
 }
 
 async fn native_install_preview(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     headers: axum::http::HeaderMap,
     axum::extract::Path((node, product)): axum::extract::Path<(String, NativeProduct)>,
     Json(_): Json<NativePreview>,
 ) -> Result<Json<Value>, Code> {
-    native_install_preview_inner(app, headers, node, product).await
+    native_install_preview_inner(app, session, headers, node, product).await
 }
 
 async fn native_install_preview_inner(
     app: App,
+    session: VaultSession,
     headers: axum::http::HeaderMap,
     node: String,
     product: NativeProduct,
 ) -> Result<Json<Value>, Code> {
     let owner = native_owner(&app, &headers)?;
     let owner_hash = native_owner_hash(&owner);
-    let policy = native_local_policy(&app, &node)?;
+    let target = native_target(&app, &node, product)?;
     let permit = app
         .install_readers
         .clone()
         .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
-    let target = node.clone();
-    let review = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        crate::node::review_local_native_install(&policy, &target, product)
-    })
-    .await
-    .map_err(storage_error)?
-    .map_err(|_| Code::CONFLICT)?;
+    let (review, sha) = match target {
+        NativeTarget::Local(policy) => {
+            let node = node.clone();
+            let review = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                crate::node::review_local_native_install(&policy, &node, product)
+            })
+            .await
+            .map_err(storage_error)?
+            .map_err(|_| Code::CONFLICT)?;
+            let sha = review.binding.archive_sha256.clone();
+            (NativeReview::Local(review), sha)
+        }
+        NativeTarget::WorkboardSsh(machine) => {
+            let _permit = permit;
+            let result = machine
+                .workboard_install(&app.root, app.access(session), WorkboardOperation::Preview)
+                .await
+                .map_err(node_error)?;
+            let WorkboardOutcome::Ready {
+                revision,
+                archive_sha256,
+            } = result
+            else {
+                return Err(Code::BAD_GATEWAY);
+            };
+            let vault_session = machine.vault_ssh.as_ref().and(session.0);
+            (
+                NativeReview::WorkboardSsh {
+                    revision,
+                    vault_session,
+                },
+                archive_sha256,
+            )
+        }
+    };
     native_owner(&app, &headers)?;
     let mut reviews = app.native_reviews.lock().map_err(storage_error)?;
     let now = std::time::Instant::now();
@@ -171,7 +230,6 @@ async fn native_install_preview_inner(
         return Err(Code::TOO_MANY_REQUESTS);
     }
     let ticket = uuid::Uuid::new_v4();
-    let sha = review.binding.archive_sha256.clone();
     reviews.insert(
         ticket,
         PendingNativeReview {
@@ -219,7 +277,7 @@ async fn native_install_cancel_inner(
     cancel: NativeCancel,
 ) -> Result<Json<Value>, Code> {
     let token = native_owner(&app, &headers)?;
-    native_local_policy(&app, &node)?;
+    native_target(&app, &node, product)?;
     let mut reviews = app.native_reviews.lock().map_err(storage_error)?;
     let expected = reviews.get(&cancel.ticket).ok_or(Code::CONFLICT)?;
     if expected.node != node
@@ -234,24 +292,35 @@ async fn native_install_cancel_inner(
 
 async fn messaging_install_confirm(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     headers: axum::http::HeaderMap,
     axum::extract::Path(node): axum::extract::Path<String>,
     Json(confirm): Json<NativeConfirmation>,
 ) -> Result<Json<Value>, Code> {
-    native_install_confirm_inner(app, headers, node, NativeProduct::Messaging, confirm).await
+    native_install_confirm_inner(
+        app,
+        session,
+        headers,
+        node,
+        NativeProduct::Messaging,
+        confirm,
+    )
+    .await
 }
 
 async fn native_install_confirm(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     headers: axum::http::HeaderMap,
     axum::extract::Path((node, product)): axum::extract::Path<(String, NativeProduct)>,
     Json(confirm): Json<NativeConfirmation>,
 ) -> Result<Json<Value>, Code> {
-    native_install_confirm_inner(app, headers, node, product, confirm).await
+    native_install_confirm_inner(app, session, headers, node, product, confirm).await
 }
 
 async fn native_install_confirm_inner(
     app: App,
+    session: VaultSession,
     headers: axum::http::HeaderMap,
     node: String,
     product: NativeProduct,
@@ -261,7 +330,7 @@ async fn native_install_confirm_inner(
     if confirm.release != product.version() || confirm.ticket.is_nil() {
         return Err(Code::BAD_REQUEST);
     }
-    let policy = native_local_policy(&app, &node)?;
+    let target = native_target(&app, &node, product)?;
     let permit = app
         .install_readers
         .clone()
@@ -278,74 +347,146 @@ async fn native_install_confirm_inner(
         {
             return Err(Code::CONFLICT);
         }
+        if let (
+            NativeTarget::WorkboardSsh(machine),
+            NativeReview::WorkboardSsh { vault_session, .. },
+        ) = (&target, &expected.review)
+            && *vault_session != machine.vault_ssh.as_ref().and(session.0)
+        {
+            return Err(Code::CONFLICT);
+        }
         // Consume exactly once before dispatch. A lost response never reuses it.
         reviews.remove(&confirm.ticket).ok_or(Code::CONFLICT)?
     };
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        crate::node::confirm_local_native_install(&policy, &node, product, &pending.review, || {
-            ensure!(
-                owner::setup(&app.root).is_ok_and(|mode| session_active(&app, &token, mode)),
-                "owner session ended before publication"
-            );
-            ensure!(
-                std::time::Instant::now() < pending.expires,
-                "native install review expired"
-            );
-            Ok(())
-        })
-    })
-    .await
-    .map_err(storage_error)?;
-    // A failure may occur after publication. Readback, never an automatic retry.
-    Ok(Json(
-        json!({"outcome": if result.is_ok() {"installed"} else {"unconfirmed"}}),
-    ))
+    let expires = pending.expires;
+    let verify_owner = move |app: &App| -> Result<()> {
+        ensure!(
+            owner::setup(&app.root).is_ok_and(|mode| session_active(app, &token, mode)),
+            "owner session ended"
+        );
+        ensure!(
+            std::time::Instant::now() < expires,
+            "native install review expired"
+        );
+        Ok(())
+    };
+    let outcome = match (target, pending.review) {
+        (NativeTarget::Local(policy), NativeReview::Local(review)) => {
+            let installed = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                crate::node::confirm_local_native_install(&policy, &node, product, &review, || {
+                    verify_owner(&app)
+                })
+            })
+            .await
+            .map_err(storage_error)?
+            .is_ok();
+            if installed {
+                "installed"
+            } else {
+                "unconfirmed"
+            }
+        }
+        (NativeTarget::WorkboardSsh(_), NativeReview::WorkboardSsh { revision, .. }) => {
+            // Finish one bounded dispatch even if the browser disconnects.
+            tokio::spawn(async move {
+                let _permit = permit;
+                if verify_owner(&app).is_err() {
+                    return "unconfirmed";
+                }
+                let Ok(NativeTarget::WorkboardSsh(machine)) = native_target(&app, &node, product)
+                else {
+                    return "unconfirmed";
+                };
+                if matches!(
+                    machine
+                        .workboard_install(
+                            &app.root,
+                            app.access(session),
+                            WorkboardOperation::Confirm {
+                                revision: revision.clone()
+                            }
+                        )
+                        .await,
+                    Ok(WorkboardOutcome::Installed { .. })
+                ) {
+                    return "installed";
+                }
+                // Never repeat a mutation or use another grant's current status
+                // to infer this result. Check only the original target binding.
+                if verify_owner(&app).is_ok()
+                    && matches!(
+                        machine
+                            .workboard_install(
+                                &app.root,
+                                app.access(session),
+                                WorkboardOperation::Reconcile { revision }
+                            )
+                            .await,
+                        Ok(WorkboardOutcome::Reconciled { .. })
+                    )
+                {
+                    return "receipt_matches";
+                }
+                "unconfirmed"
+            })
+            .await
+            .map_err(storage_error)?
+        }
+        _ => return Err(Code::CONFLICT),
+    };
+    Ok(Json(json!({"outcome": outcome})))
 }
 
 async fn messaging_install_status(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     axum::extract::Path(node): axum::extract::Path<String>,
 ) -> Result<Json<crate::messaging_artifact::Status>, Code> {
-    native_install_status_inner(app, node, NativeProduct::Messaging).await
+    native_install_status_inner(app, session, node, NativeProduct::Messaging).await
 }
 
 async fn native_install_status(
     State(app): State<App>,
+    Extension(session): Extension<VaultSession>,
     axum::extract::Path((node, product)): axum::extract::Path<(String, NativeProduct)>,
 ) -> Result<Json<crate::messaging_artifact::Status>, Code> {
-    native_install_status_inner(app, node, product).await
+    native_install_status_inner(app, session, node, product).await
 }
 
 async fn native_install_status_inner(
     app: App,
+    session: VaultSession,
     node: String,
     product: NativeProduct,
 ) -> Result<Json<crate::messaging_artifact::Status>, Code> {
-    let machine = app
-        .fleet
-        .machine
-        .iter()
-        .find(|m| m.id == node)
-        .ok_or(Code::NOT_FOUND)?;
-    // The observation grant is intentionally never forwarded over SSH.
-    if machine.ssh.is_some() || machine.vault_ssh.is_some() {
-        return Err(Code::FORBIDDEN);
-    }
-    let policy = machine.local.clone().ok_or(Code::FORBIDDEN)?;
+    let target = native_target(&app, &node, product)?;
     let permit = app
         .install_readers
         .clone()
         .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        crate::node::native_install_status(&policy, &node, product)
-    })
-    .await
-    .map_err(storage_error)?
-    .map(Json)
-    .map_err(node_error)
+    match target {
+        NativeTarget::Local(policy) => tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::node::native_install_status(&policy, &node, product)
+        })
+        .await
+        .map_err(storage_error)?
+        .map(Json)
+        .map_err(node_error),
+        NativeTarget::WorkboardSsh(machine) => {
+            let _permit = permit;
+            match machine
+                .workboard_install(&app.root, app.access(session), WorkboardOperation::Status)
+                .await
+                .map_err(node_error)?
+            {
+                WorkboardOutcome::Status { status } => Ok(Json(status)),
+                _ => Err(Code::BAD_GATEWAY),
+            }
+        }
+    }
 }
 
 async fn install_status(

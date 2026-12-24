@@ -326,6 +326,43 @@ impl Machine {
         );
         Ok(reply)
     }
+
+    pub(crate) async fn workboard_install(
+        &self,
+        root: &Path,
+        access: Access<'_>,
+        request: crate::node::workboard_install::Operation,
+    ) -> Result<crate::node::workboard_install::Outcome> {
+        use crate::node::workboard_install::{Operation, Reply};
+        ensure!(
+            (self.ssh.is_some() || self.vault_ssh.is_some()) && self.local.is_none(),
+            "expected an enrolled SSH host"
+        );
+        let deadline = if matches!(request, Operation::Confirm { .. }) {
+            self.admit_effect(access)?;
+            Duration::from_secs(65)
+        } else {
+            Duration::from_secs(12)
+        };
+        let bytes = self
+            .exchange(
+                root,
+                access,
+                Request::WorkboardInstall {
+                    node: self.id.clone(),
+                    request: request.clone(),
+                },
+                deadline,
+            )
+            .await?;
+        let reply: Reply = serde_json::from_slice(&bytes)?;
+        ensure!(
+            reply.valid_for(&self.id, &request),
+            "wrong Workboard installation reply"
+        );
+        Ok(reply.result)
+    }
+
     pub async fn hermes_skillstore_plugin(
         &self,
         root: &Path,

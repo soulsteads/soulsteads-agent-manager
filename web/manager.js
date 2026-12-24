@@ -2484,7 +2484,15 @@
       if (["messaging", "workboard", "router", "harness", "gateway", "forge", "computer", "acp"].includes(entry.kind)) {
         const label = { messaging: "Messaging", workboard: "Workboard", router: "Model Router", harness: "Harness", gateway: "Gateway", forge: "Forge", computer: "Agent Computer", acp: "ACP" }[entry.kind];
         const target = host ? machines.find((m) => m.id === host) : null;
-        const status = text(`Select an available local machine to inspect its owner's staged ${label} install.`);
+        const remote = target?.transport === "ssh" || Boolean(target?.vault_ssh);
+        const supported = target?.online && (remote ? entry.kind === "workboard" : target.transport === "local");
+        const lane = remote && entry.kind === "workboard" ? "SSH" : "local";
+        const unconfirmed = remote
+          ? "Installation outcome unknown. Verify the receipt in the originally reviewed directory on the SSH host before retrying. Current install status may describe a different directory."
+          : "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+        const status = text(entry.kind === "workboard"
+          ? "Select an available local or SSH machine to inspect its owner's staged Workboard install."
+          : `Select an available local machine to inspect its owner's staged ${label} install.`);
         status.setAttribute("aria-live", "polite");
         const controls = box("row");
         const base = !target ? "" : entry.kind === "messaging"
@@ -2509,7 +2517,7 @@
             if (!current(ownerSession)) return;
             if (result.release !== version || result.archive_sha256 !== digest ||
                 !/^[0-9a-f-]{36}$/.test(result.ticket || "")) throw Error("invalid review");
-            status.textContent = `Install only ${label} ${version} on ${machineLabel(target)} into the owner's enrolled unused directory. No service starts. Review expires in five minutes.`;
+            status.textContent = `Install only ${label} ${version} on ${machineLabel(target)}${remote ? " over enrolled SSH" : ""} into the owner's enrolled unused directory. No service starts. Review expires in five minutes.`;
             status.append(" SHA-256: ", el("code", digest));
             controls.append(btn(`Confirm ${label} installation`, async () => {
               if (!current(ownerSession)) return;
@@ -2521,10 +2529,12 @@
                 if (!current(ownerSession)) return;
                 status.textContent = response.outcome === "installed"
                   ? `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`
-                  : "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+                  : response.outcome === "receipt_matches" && remote
+                  ? "The confirmation reply was not verified, but the reviewed destination contains a matching binary and receipt. Runtime and service health remain unverified."
+                  : unconfirmed;
               } catch (error) {
                 if (!current(ownerSession) || failed(error)) return;
-                status.textContent = "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+                status.textContent = unconfirmed;
               } finally {
                 if (current(ownerSession)) inspect.disabled = false;
               }
@@ -2538,7 +2548,7 @@
                 if (current(ownerSession)) status.textContent = "Review canceled. No install request was submitted.";
               } catch (error) {
                 if (!current(ownerSession) || failed(error)) return;
-                status.textContent = "Review cancellation unconfirmed. Check the local installation status.";
+                status.textContent = "Review cancellation unconfirmed. Check the selected host's installation status.";
               } finally {
                 if (current(ownerSession)) inspect.disabled = false;
               }
@@ -2550,8 +2560,8 @@
             if (current(ownerSession)) inspect.disabled = false;
           }
         }
-        const inspect = btn(`Check local ${label} install`, async () => {
-          if (!target || target.transport !== "local" || target.vault_ssh || !target.online) return;
+        const inspect = btn(`Check ${lane} ${label} install`, async () => {
+          if (!supported) return;
           const ownerSession = session;
           controls.replaceChildren();
           inspect.disabled = true;
@@ -2560,12 +2570,12 @@
             const result = await api(base);
             if (!current(ownerSession)) return;
             const descriptions = {
-              not_enrolled: "No host-owner install observation grant. Ask the local owner to enroll a staged archive.",
-              unavailable: `The local ${label} installation status is unavailable.`,
+              not_enrolled: "No host-owner install observation grant. Ask the selected host's owner to enroll a staged archive.",
+              unavailable: `The selected host's ${label} installation status is unavailable.`,
               archive_rejected: "The staged archive is missing, unsupported, or differs from the reviewed release.",
-              archive_verified: `Staged archive verified for ${result.release}. Installation still requires the local owner's explicit confirmation.`,
+              archive_verified: `Staged archive verified for ${result.release}. Installation still requires explicit owner confirmation.`,
               receipt_matches: "Installed binary matches its recorded receipt. Runtime and service health remain unverified.",
-              existing_unverified: "A versioned destination exists but does not match a valid receipt. Review it locally before any install.",
+              existing_unverified: "A versioned destination exists but does not match a valid receipt. Review it on the selected host before any install.",
             };
             status.textContent = descriptions[result.outcome] || descriptions.unavailable;
             if (result.outcome === "archive_verified" && /^[a-f0-9]{64}$/.test(result.archive_sha256 || "") && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(result.release || "")) {
@@ -2581,7 +2591,7 @@
             if (current(ownerSession)) inspect.disabled = false;
           }
         }, "inspect");
-        inspect.disabled = !target?.online || target.transport !== "local" || Boolean(target.vault_ssh);
+        inspect.disabled = !supported;
         card.append(inspect, status, controls);
       }
       if (entry.kind === "skillstore") {

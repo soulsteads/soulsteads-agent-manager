@@ -8,7 +8,7 @@ The **Software** view shows official releases, installation guides, and the reso
 | --- | --- |
 | Find a release or installer | Open the product’s official release or installation guide. Follow that product’s instructions on the selected machine. |
 | Manage an existing service | Inspect an exact enrollment. Start, stop, or restart existing Linux user services when the owner explicitly granted control. |
-| Install a staged native release | Review and confirm a pinned local Linux archive for Messaging, Workboard, Model Router, Harness, Gateway, Forge, or Agent Computer. Package only; configuration and service startup are separate. |
+| Install a staged native release | Review and confirm a pinned Linux archive on a local host. Workboard also supports an explicitly enrolled SSH host. Package only; configuration and service startup are separate. |
 | Install Skillstore | Open the managed native Linux installer. The host owner must approve and stage the exact supported artifact; Manager previews the install before confirming it. This is not a general installer for the stable Python package. |
 | Upgrade a managed native Skillstore installation | [Review both executable digests](operations.md#upgrade-a-managed-native-skillstore-installation) on the selected Linux machine, then confirm while the exact user service is stopped. Manager keeps a private copy of the previous executable and preserves the registry and unit. The service stays stopped. |
 | Upgrade any other product | Use the product’s own package tools and upgrade instructions. The catalog does not execute or automate the upgrade. |
@@ -165,7 +165,57 @@ workflow, and SDK source/library packages are not service installs. Follow
 their official guides. Existing Skillstore native preview management remains
 separate. New binary installations here do not create databases, manage
 credentials, configure model endpoints, create services, or verify running
-applications; full setup and remote install remain follow-up work.
+applications; full setup remains follow-up work.
+
+## Workboard package install over enrolled SSH
+
+The Manager console and the forced-command node helper must both support
+`workboard_ssh_install`. First confirm the host has working SSH inventory and
+strict host-key checking. If using an existing Tailscale or Headscale network,
+point the SSH enrollment at the host's reachable tailnet address or DNS name
+and pin that SSH host key. Manager does not join machines to the network or
+change tailnet ACLs. The same application grant is required on LAN and tailnet
+connections.
+
+On the **SSH host**, stage the official Workboard v0.5.0 Linux archive for the
+host's architecture and create an owner-only installation parent. Validate the
+complete private policy with `soulsteads-agent-manager check-policy MACHINE
+/absolute/path/to/staged-policy.toml` before the host owner activates it. Keep
+the previous policy for rollback. Add this separate grant; the local
+`[native_install.workboard]` grant does not authorize an SSH install.
+
+```toml
+[workboard_ssh_install]
+inspect = true
+install = true
+archive = "/home/owner/staging/soulsteads-agent-workboard-linux-x86_64.tar.gz"
+root = "/home/owner/native-installs"
+```
+
+Begin with `install = false` for observation only. Setting it to `true` grants
+holders of the enrolled restricted helper key the ability to install that one
+package to that unused versioned destination. It does not grant a shell, file
+transfer, overwrite, or service control. Protect the key accordingly. The
+console additionally requires an active owner session and a one-use review. For
+a Vault-backed SSH host, the same approved, unlocked Vault session is required
+to confirm.
+
+In **Software**, select the SSH host, then **Check SSH Workboard install →
+Review Workboard installation → Confirm Workboard installation**. The host
+rechecks the pinned archive, policy, and reviewed destination before publishing
+the executable and receipt. If the node's confirmation reply cannot be verified,
+Manager reads back only the original review binding. If it cannot verify that
+binding or the console connection was lost, check the receipt in the originally
+reviewed directory directly on the SSH host before reviewing again. Current
+status is not evidence for an earlier grant. No automatic install retry occurs. An installed
+package is not a running Workboard: Manager does not configure it, create a
+database, register or start a service, or expose it on the network.
+
+For the isolated acceptance test, set `WORKBOARD_ARCHIVE` to the reviewed
+official archive and run [the SSH fleet fixture](../tests/ssh_fleet.py). Add
+`WORKBOARD_BROWSER_NODE`, `NODE_PATH`, and `CHROMIUM_BIN` to exercise the UI
+against the real helper using Playwright. The fixture qualifies package install
+over restricted OpenSSH on loopback, not cross-host tailnet reachability.
 
 ## Approach for managed upgrades
 
