@@ -720,7 +720,7 @@
         if (launching) return;
         const unlock = activeVaultSession();
         if (!unlock) {
-          $("notice").textContent = "Unlock Vault before opening Model Router, or open the link in a new tab to sign in manually.";
+          $("notice").textContent = `Unlock Vault before opening ${app.name}, or open the link in a new tab to sign in manually.`;
           return;
         }
         launching = true;
@@ -730,8 +730,11 @@
           const path = "app-login/" + encodeURIComponent(app.node) + "/" + encodeURIComponent(app.resource);
           const { ticket } = await api(path, {});
           if (current !== session || unlock !== activeVaultSession()) return;
+          const skillstore = app.vault_login_product === "skillstore";
+          if (skillstore && (typeof ticket !== "string" || ticket.length !== 43 || /[^A-Za-z0-9_-]/.test(ticket)))
+            throw new Error("launch rejected");
           const url = new URL(app.url);
-          const response = await fetch(url.origin + "/dashboard/login/manager/redeem", {
+          const response = await fetch(url.origin + app.vault_login_path, {
             method: "POST",
             credentials: "include",
             cache: "no-store",
@@ -739,11 +742,15 @@
             referrerPolicy: "no-referrer",
             body: new URLSearchParams({ ticket }),
           });
-          if (response.status !== 204) throw new Error("launch rejected");
-          if (current === session && unlock === activeVaultSession()) location.assign(url.href);
+          if (response.status !== 204 ||
+              (skillstore && response.headers.get("X-Skillstore-Launch") !== "tab-v1"))
+            throw new Error("launch rejected");
+          if (current !== session || unlock !== activeVaultSession()) return;
+          if (skillstore) url.hash = "manager-launch=" + ticket;
+          location.assign(url.href);
         } catch {
           if (current === session) $("notice").textContent =
-            "Model Router sign-in did not complete. Check the Vault binding and Router setup, or open in a new tab to sign in manually.";
+            `${app.name} sign-in did not complete. Check the Vault binding and application setup, or open in a new tab to sign in manually.`;
         } finally {
           launching = false;
           a.removeAttribute("aria-busy");

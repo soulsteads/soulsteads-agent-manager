@@ -53,7 +53,7 @@ mod provider;
 #[cfg(feature = "vault")]
 mod ssh;
 #[cfg(feature = "vault")]
-pub(crate) use enabled::{Command, Error, Vault};
+pub(crate) use enabled::{Command, Error, Kind, Vault};
 #[cfg(feature = "vault")]
 pub(crate) use ssh::exchange as ssh_exchange;
 
@@ -105,6 +105,9 @@ pub(crate) struct Snapshot {
     pub targets: Vec<enabled::Target>,
     #[cfg(feature = "vault")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dashboard_sign_ins: Vec<DashboardSignIn>,
+    #[cfg(feature = "vault")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<enabled::ProviderCard>,
     #[cfg(feature = "vault")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +118,16 @@ pub(crate) struct Snapshot {
     pub targets: [(); 0],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<Uuid>,
+}
+
+#[cfg(feature = "vault")]
+#[derive(Serialize)]
+pub(crate) struct DashboardSignIn {
+    pub machine: String,
+    pub name: String,
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_label: Option<String>,
 }
 
 #[cfg(not(feature = "vault"))]
