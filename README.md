@@ -6,9 +6,13 @@
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-informational?logo=rust)](Cargo.toml)
 
-**Manage Hermes, OpenClaw and Soulsteads agents across machines from one private web console.** If a gateway needs a restart, check which agents share it before you interrupt them. You can see where each enrolled agent runs and manage services you have access to without opening a terminal on every machine.
+**Operate a fleet of Hermes, OpenClaw and Soulsteads agents from one private web console.** If a gateway needs a restart, check which agents share it before you interrupt them. You can see where each enrolled agent runs and manage services you have access to without opening a terminal on every machine.
 
 Each machine decides what you can see and control. Your agents keep running without Manager.
+
+Manager is a self-hosted operations console for teams with agents spread across multiple hosts. Instead of asking each agent to describe its own environment, inspect enrolled profiles, registered dependencies and allowed services from one place. Use it to see what may be affected before restarting a shared resource; only registered, authorized controls are available.
+
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Your existing agent runtimes and services remain separate.*
 
 <a id="start-the-web-console"></a>
 ## Quickstart
