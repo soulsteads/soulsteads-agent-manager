@@ -6,11 +6,14 @@
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-informational?logo=rust)](Cargo.toml)
 
+[![Latest GitHub release](https://img.shields.io/github/v/release/soulsteads/soulsteads-agent-manager)](https://github.com/soulsteads/soulsteads-agent-manager/releases/latest)
+![Status: early release](https://img.shields.io/badge/status-early%20release-yellow)
+
 **Manage your AI agents from one place.**
 
 Agent Manager gives your team a self-hosted web console for Hermes, OpenClaw and Soulsteads agents across machines. See where enrolled agents run, identify missing resources, and check which agents share a service before you restart it. Each machine decides what you can see and control, and your agents keep running without Manager.
 
-**[Get started](#quickstart) · [See the inventory](#see-agent-manager-in-action) · [All guides](docs/guide.md)**
+**[Get started](#quickstart) · [Before you start](#before-you-start) · [See the inventory](#see-agent-manager-in-action) · [All guides](docs/guide.md)**
 
 ## See Agent Manager in action
 
@@ -43,16 +46,24 @@ Open an agent to see its registered resources grouped by machine. This example s
 
 </details>
 
+## Before you start
+
+- **Choose the right tool:** if you only want to chat with one coding agent, start with [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging). Add Manager when you need to see and manage enrolled agents across machines.
+- **Expect an empty inventory:** the first install creates the local console, not automatic discovery or enrollment. After signing in, [add your first profile](docs/service.md#add-your-first-profile).
+- **Check your platform:** Linux (glibc 2.39+, systemd user session) or macOS (desktop session), on x86-64 and ARM64; Bash, curl and OpenSSL. No Windows package is published.
+
 <a id="start-the-web-console"></a>
 ## Quickstart
 
-**Bash** sets up Manager and starts your private web console. Run this as your own user in a Linux login session with systemd or from your macOS desktop. [System requirements](docs/service.md#first-install)
+**Bash** installs the checksum-pinned release and starts your private web console. Run it as your own user, not with `sudo`. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-Open the printed address in a browser on the same machine. If the console asks for a one-time enrollment code, run the command printed by the installer on the Manager host, enter the code and create your owner login. Then sign in with your username and password. Older installations may use the existing private access or setup key instead. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
+Open the printed address in a browser on the same machine. If the console asks for a one-time enrollment code, run the printed command on the Manager host, enter the code and create your owner login. Save the password privately: password reset and rotation are not yet provided for this login. Older installations may use the private access or setup key instead. [First sign-in and remote access](docs/service.md#first-sign-in)
+
+**First success:** sign in, open **Machines**, and look for **local** with its **console** resource. This confirms the console is running, not that an agent is enrolled or ready.
 
 **Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
 
