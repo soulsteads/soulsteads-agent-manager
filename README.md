@@ -6,13 +6,42 @@
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-informational?logo=rust)](Cargo.toml)
 
-**Operate a fleet of Hermes, OpenClaw and Soulsteads agents from one private web console.** If a gateway needs a restart, check which agents share it before you interrupt them. You can see where each enrolled agent runs and manage services you have access to without opening a terminal on every machine.
+**Manage your AI agents from one place.**
 
-Each machine decides what you can see and control. Your agents keep running without Manager.
+Agent Manager gives your team a self-hosted web console for Hermes, OpenClaw and Soulsteads agents across machines. See where enrolled agents run, identify missing resources, and check which agents share a service before you restart it. Each machine decides what you can see and control, and your agents keep running without Manager.
 
-Manager is a self-hosted operations console for teams with agents spread across multiple hosts. Instead of asking each agent to describe its own environment, inspect enrolled profiles, registered dependencies and allowed services from one place. Use it to see what may be affected before restarting a shared resource; only registered, authorized controls are available.
+**[Get started](#quickstart) · [See the inventory](#see-agent-manager-in-action) · [All guides](docs/guide.md)**
 
-*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Your existing agent runtimes and services remain separate.*
+## See Agent Manager in action
+
+Start in **Overview** in Agent inventory to see which machines are reporting and what needs a closer look. Here, one machine is unavailable and another reports a missing router configuration.
+
+![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
+
+*Screenshots show demo data in Agent inventory.*
+
+## What you can do
+
+- **Find an agent’s dependencies.** See its registered machines, services and configuration resources together.
+- **Plan a service restart.** Check the agents that share a gateway and use only controls you have permission to operate.
+- **Start small.** Enroll one machine in read-only mode, then add other machines or authorized controls when needed.
+
+### Before you restart a shared gateway
+
+Say your support agent stopped replying. Open it in Manager to see which machine runs its gateway and which other registered agents share it. If you have permission to restart that Linux service, check with anyone whose work might be interrupted, then restart it from the console. Manager can confirm the service came back up; send a test message in the chat app to confirm the agent is actually responding.
+
+### When an agent’s setup is spread across machines
+
+If your release-notes agent works from a lab machine but its chat and board run elsewhere, open its inventory entry to see those registered pieces together. A missing configuration or an unreachable machine gives you a place to start without hunting through every host. You can start with one machine in read-only mode and add others when you need them.
+
+<details>
+<summary>See what one agent depends on</summary>
+
+Open an agent to see its registered resources grouped by machine. This example shows the shared chat, board, router and skill registry used by the release-notes agent. These observations aren't a check that the apps are ready.
+
+![The release-notes agent's desktop detail groups five registered resources across studio and lab, and calls out that field-kit could not report its inventory.](assets/screenshots/agent-inventory-dependencies.webp)
+
+</details>
 
 <a id="start-the-web-console"></a>
 ## Quickstart
@@ -41,30 +70,7 @@ brew install soulsteads/manager/soulsteads-agent-manager
 
 To set up the persistent user service, use the first Bash command above or [start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux). [All guides](docs/guide.md).
 
-## See Agent Manager in action
-
-Start in **Overview** in Agent inventory to see which machines are reporting and what needs a closer look. Here, one machine is unavailable and another reports a missing router configuration.
-
-![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
-
-### Before you restart a shared gateway
-
-Say your support agent stopped replying. Open it in Manager to see which machine runs its gateway and which other registered agents share it. If you have permission to restart that Linux service, check with anyone whose work might be interrupted, then restart it from the console. Manager can confirm the service came back up; send a test message in the chat app to confirm the agent is actually responding.
-
-### When an agent’s setup is spread across machines
-
-If your release-notes agent works from a lab machine but its chat and board run elsewhere, open its inventory entry to see those registered pieces together. A missing configuration or an unreachable machine gives you a place to start without hunting through every host. You can start with one machine in read-only mode and add others when you need them.
-
-<details>
-<summary>See what one agent depends on</summary>
-
-Open an agent to see its registered resources grouped by machine. This example shows the shared chat, board, router and skill registry used by the release-notes agent. These observations aren't a check that the apps are ready.
-
-![The release-notes agent's desktop detail groups five registered resources across studio and lab, and calls out that field-kit could not report its inventory.](assets/screenshots/agent-inventory-dependencies.webp)
-
-</details>
-
-*Screenshots show demo data in Agent inventory.*
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Your existing agent runtimes and services remain separate.*
 
 ## Guides
 
