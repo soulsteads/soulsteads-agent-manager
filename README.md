@@ -61,7 +61,13 @@ Open an agent to see its registered resources grouped by machine. This example s
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-Open the printed address in a browser on the same machine. If the console asks for a one-time enrollment code, run the printed command on the Manager host, enter the code and create your owner login. Save the password privately: password reset and rotation are not yet provided for this login. Older installations may use the private access or setup key instead. [First sign-in and remote access](docs/service.md#first-sign-in)
+Open the printed address in a browser on the same machine and follow the prompt you see:
+
+- **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of the currently pinned release.
+- **One-time enrollment code:** On the Manager host, run the command printed by the installer. In the browser, enter the code, create your owner login, and sign in with your username and password. Save the password in a password manager: password reset and rotation are not yet provided for this login.
+- **Private setup key:** If an older installation shows this prompt, follow the [first sign-in guide](docs/service.md#first-sign-in) to set up your account.
+
+See [first sign-in and remote access](docs/service.md#first-sign-in) for more details.
 
 **First success:** sign in, open **Machines**, and look for **local** with its **console** resource. This confirms the console is running, not that an agent is enrolled or ready.
 
