@@ -96,6 +96,12 @@ If support is missing, the credential is rejected, or the socket cannot be
 trusted, Manager cannot sign in for you. Use **Open in new tab** from the
 link's context menu to sign in manually.
 
+For the stable Skillstore dashboard, use a matching Skillstore build that
+exposes `X-Skillstore-Launch: tab-v1` to Manager on successful redemption.
+Manager puts the ticket in the landing fragment, not the query string;
+Skillstore clears the fragment on load and claims the launch in that tab.
+If the handshake is missing or does not match, use manual sign-in.
+
 For development, `python3 -B tests/vault_app_launch.py` exercises Manager's
 private issuer transport against synthetic peers. Run it with `MANAGER_BIN`
 set to the absolute path of a Vault-enabled build.
@@ -103,6 +109,8 @@ Set `VAULT_DASHBOARD_BROWSER=1` with Playwright Chromium installed to also
 check the Dashboard sign-ins UI at narrow and desktop widths. Set
 `VAULT_DASHBOARD_ONLY=1` too if the test environment cannot bind Unix sockets;
 that verifies the view, not the issuer transport.
+Set `VAULT_LAUNCH_BROWSER=1` with Playwright Chromium to exercise the Manager
+launch flow with synthetic Skillstore and Workboard redemption responses.
 
 ## Approve an SSH credential for a machine
 

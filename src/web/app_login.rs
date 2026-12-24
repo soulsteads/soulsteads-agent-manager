@@ -40,6 +40,7 @@ pub(super) async fn list(State(app): State<App>) -> Json<Value> {
                     let mut item = item;
                     item["vault_login"] = json!(true);
                     item["vault_login_path"] = json!(product.redeem_path());
+                    item["vault_login_product"] = json!(product);
                     return item;
                 }
                 item

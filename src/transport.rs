@@ -509,7 +509,7 @@ struct VaultLaunch {
     socket: PathBuf,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LaunchProduct {
     Router,

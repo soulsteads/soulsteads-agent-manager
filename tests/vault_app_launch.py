@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Test Manager's private issuer transport with disposable protocol peers.
 
-The paired Router browser test is separate. These peers test Manager's wire
-contract and destination selection, not a companion's session implementation.
+The optional browser driver uses synthetic redemption peers, not a
+companion's session implementation. The paired Router test is separate.
 """
 import contextlib
 import http.client
@@ -185,6 +185,22 @@ def check_browser(origin, access, passphrase):
         )
 
 
+def check_launch_browser(origin, access, passphrase, cases, peers, resources):
+    if os.environ.get("VAULT_LAUNCH_BROWSER") == "1":
+        subprocess.run(
+            ["node", str(Path(__file__).with_name("vault-launch.cjs"))],
+            input=json.dumps({
+                "origin": origin, "access": access, "passphrase": passphrase,
+                "apps": {
+                    product: {"port": cases[product][0], "ticket": peers[product].ticket,
+                              "resource": resources[product]}
+                    for product in ("skillstore", "workboard")
+                },
+            }),
+            check=True, text=True, timeout=180,
+        )
+
+
 def main():
     dashboard_only = os.environ.get("VAULT_DASHBOARD_ONLY") == "1"
     binary = Path(os.environ["MANAGER_BIN"]).resolve(strict=True)
@@ -194,6 +210,7 @@ def main():
         "skillstore": (skillstore, "/login/manager", "sks_" + secrets.token_urlsafe(24)),
         "messaging": (messaging, "/workspace/login/manager", "swk_" + secrets.token_urlsafe(32)),
     }
+    resources = {"workboard": "workboard", "skillstore": "catalog", "messaging": "messaging"}
     access = secrets.token_hex(32)
     passphrase = "fixture-only " + secrets.token_hex(12)
     origin = f"http://127.0.0.1:{port}"
@@ -201,7 +218,10 @@ def main():
         root = Path(temp).resolve()
         os.umask(0o077)
         (root / "key").write_text(access + "\n")
-        (root / "node.toml").write_text("id='fixture'\n")
+        (root / "node.toml").write_text("id='fixture'\n" + "".join(
+            f"\n[[resource]]\nid='{resource}'\nkind='{product}'\nunit='fixture-{product}.service'\n"
+            for product, resource in resources.items()
+        ))
         fleet = root / "fleet.toml"
         local = f"[[machine]]\nid='fixture'\nlocal='{root / 'node.toml'}'\n"
         fleet.write_text(local)
@@ -232,7 +252,7 @@ def main():
             config += f"""
 [[app]]
 node = 'fixture'
-resource = '{product}'
+resource = '{resources[product]}'
 name = '{product}'
 url = 'http://127.0.0.1:{app_port}/'
 [app.vault_launch]
@@ -292,18 +312,23 @@ socket = '{root / "workboard" / "launch.sock"}'
             api("app-login/fixture/wrong-key", 422, post=True, vault=unlock)
             assert all(not peer.received for peer in peers.values())
             for product, (_, prefix, key) in cases.items():
-                assert apps[product]["vault_login"] is True
-                assert apps[product]["vault_login_path"] == prefix + "/redeem"
+                binding = apps[resources[product]]
+                assert binding["vault_login"] is True
+                assert binding["vault_login_path"] == prefix + "/redeem"
                 assert records[product] not in json.dumps(apps)
                 assert key not in json.dumps(apps)
-                path = "app-login/fixture/" + product
+                path = "app-login/fixture/" + resources[product]
                 api(path, 423, post=True)
                 assert api(path, 200, post=True, vault=unlock) == {"ticket": peers[product].ticket}
                 assert peers[product].received == [True]
             assert "launch.sock" not in json.dumps(apps)
             check_browser(origin, access, passphrase)
+            check_launch_browser(origin, access, passphrase, cases, peers, resources)
+        log_bytes = log.read_bytes()
         for _, _, key in cases.values():
-            assert key.encode() not in log.read_bytes()
+            assert key.encode() not in log_bytes
+        for peer in peers.values():
+            assert peer.ticket.encode() not in log_bytes
     print("PASS Manager local issuer transport and key-type isolation (three protocol peers)")
 
 
