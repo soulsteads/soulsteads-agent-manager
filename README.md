@@ -5,15 +5,36 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-informational?logo=rust)](Cargo.toml)
+[![Latest GitHub release](https://img.shields.io/github/v/release/soulsteads/soulsteads-agent-manager)](https://github.com/soulsteads/soulsteads-agent-manager/releases/latest)
+![Status: early release](https://img.shields.io/badge/status-early%20release-yellow)
 
 **Manage Hermes, OpenClaw and Soulsteads agents across machines from one private web console.** If a gateway needs a restart, check which agents share it before you interrupt them. You can see where each enrolled agent runs and manage services you have access to without opening a terminal on every machine.
 
 Each machine decides what you can see and control. Your agents keep running without Manager.
 
+## Before you start
+
+- **Start here if you already have agents or machines to enroll.** If you only
+  want to chat with one coding agent, start with
+  [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging)
+  instead; you can add Manager later.
+- **Expect a mostly empty console at first.** A first install creates the
+  local console only. No agent, profile, or remote machine is discovered
+  automatically, so **Machines → local** with its **console** resource is the
+  sign the install worked. Next, [add your first profile](docs/service.md#add-your-first-profile)
+  or register the resources you want Manager to observe.
+- **Platforms:** Linux with a systemd user session or macOS from your desktop
+  session, on x86-64 or ARM64. Linux archives require glibc 2.39 or later;
+  the installer needs Bash, curl, and OpenSSL. No Windows package is
+  published.
+- **Save the owner password.** Password reset and rotation are not yet
+  provided, so keep the password in a password manager when you create the
+  owner login.
+
 <a id="start-the-web-console"></a>
 ## Quickstart
 
-**Bash** sets up Manager and starts your private web console. Run this as your own user in a Linux login session with systemd or from your macOS desktop. [System requirements](docs/service.md#first-install)
+**Bash** sets up Manager and starts your private web console. Run this as your own user—not with `sudo`—in a Linux login session with systemd or from your macOS desktop. The installer downloads a checksum-pinned release without compiling; [inspect `install.sh`](install.sh) first if you want to review it before running. [System requirements](docs/service.md#first-install)
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
@@ -75,3 +96,5 @@ Open an agent to see its registered resources grouped by machine. This example s
 - <a id="development-checks"></a>[Run development checks](docs/operations.md#development-checks)
 
 [Apache 2.0](LICENSE)
+
+Part of [Soulsteads](https://github.com/soulsteads), team agent infrastructure — see the [full lineup](https://github.com/soulsteads/soulsteads#what-you-can-do).
