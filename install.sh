@@ -41,7 +41,7 @@ HELP
     exe=$state/bin/$name
     [[ ! -e $state && ! -L $state ]] || fail "Refusing to replace $state; see docs/service.md."
     for tool in openssl curl; do command -v "$tool" >/dev/null || fail "Install $tool first."; done
-    service_guide=https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#first-install
+    service_guide=https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#if-the-service-installer-cannot-start
     platform=$(uname -s)
     case $platform in
         Linux)
@@ -52,7 +52,7 @@ HELP
             command -v systemctl >/dev/null ||
                 fail "This Linux installer needs systemd to start a user service. See $service_guide"
             load=$(systemctl --user show -p LoadState --value "$unit") ||
-                fail "No usable systemd user session. Try again from a normal login shell on the machine where Manager will run, without sudo. Nothing was installed. See $service_guide"
+                fail "No usable systemd user session. Try again from a normal login shell on the machine where Manager will run, without sudo. Nothing was installed. For CLI-only or foreground evaluation, see $service_guide"
             [[ $load == not-found ]] || fail "Existing unit: $unit"
             unit_paths=$(systemctl --user show -p UnitPath --value && printf '|') ||
                 fail 'Could not read UnitPath from the running systemd user manager.'
@@ -69,7 +69,7 @@ HELP
             dir=$HOME/Library/LaunchAgents
             file=$dir/$label.plist
             launchctl print "$domain" >/dev/null ||
-                fail "No macOS desktop session for this user. Run this from Terminal while signed in to the desktop. Nothing was installed. See $service_guide"
+                fail "No macOS desktop session for this user. Run this from Terminal while signed in to the desktop. Nothing was installed. For CLI-only or foreground evaluation, see $service_guide"
             if launchctl print "$domain/$label" >/dev/null 2>&1; then fail "Existing job: $label"; fi
             ;;
         *) fail 'Supported platforms: Linux with systemd and macOS with launchd.' ;;

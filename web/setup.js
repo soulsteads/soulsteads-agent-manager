@@ -16,12 +16,16 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     docker: "Enroll Docker containers",
   };
   const registration = { new: "New machine", existing: "Existing machine" };
+  const registrableKinds = [
+    "manager", "home", "hermes", "openclaw", "messaging", "router",
+    "workboard", "gateway", "harness", "forge", "skillstore", "hindsight", "mcp",
+  ].filter((kind) => products[kind]);
   const fields = {
     scope: ["Machine registration", Object.keys(registration)],
     node: ["Machine ID", "east"],
     access: ["Connection", ["local", "ssh"]],
     policy: ["Node policy file", "/srv/manager/node.toml"],
-    kind: ["Component", Object.keys(products)],
+    kind: ["Component", registrableKinds],
     id: ["Resource ID", "atlas"],
     agent: ["Logical agent ID (optional)", ""],
     display: ["Display name (optional)", ""],
@@ -251,12 +255,15 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
       if (Array.isArray(initial)) {
         const labels = name === "kind" ? products : name === "scope" ? registration : {};
         for (const value of initial) control.add(new Option(labels[value] ?? value, value));
-        if (name === "kind") control.value = "home";
-      } else control.value = name === "node" && defaults?.node ? defaults.node : initial;
+        if (name === "kind") control.value = registrableKinds.includes(defaults?.kind) ? defaults.kind : "home";
+        if (name === "scope" && defaults?.scope) control.value = defaults.scope;
+      } else control.value = defaults?.[name] ?? initial;
       if (name === "port") {
         control.inputMode = "numeric";
         control.placeholder = "1–65535";
       }
+      if (name === "app") control.placeholder = "http://127.0.0.1:7878/";
+      if (name === "policy") control.placeholder = "/home/you/.soulsteads-agent-manager/node.toml";
       label.append(control);
       return label;
     }
@@ -282,6 +289,7 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
     if (task.value === "hermes") checkHelper();
   }
   task.onchange = reset;
+  if (defaults?.task && tasks[defaults.task]) task.value = defaults.task;
   if (defaults?.kind === "hermes") task.value = "hermes";
   if (defaults?.kind === "storage") task.value = "storage";
   if (defaults?.kind === "docker") task.value = "docker";
@@ -298,6 +306,14 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
     clearPlan();
     const v = Object.fromEntries(new FormData(form)),
       mode = task.value;
+    if (v.app) {
+      try {
+        const url = new URL(v.app);
+        if (!url.username && !url.password && !/[?#]/.test(v.app) &&
+            (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname))))
+          v.app = url.href;
+      } catch {}
+    }
     for (const [f, s] of Object.entries(v)) {
       if (
         !s &&
@@ -352,6 +368,7 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
       }
       if (f === "sha") valid = /^[a-f0-9]{64}$/.test(s);
       if (f === "app") {
+        guidance = "Use a canonical HTTPS URL or a loopback URL such as http://127.0.0.1:7878/, without credentials, query parameters or fragments.";
         valid = false;
         try {
           const u = new URL(s);

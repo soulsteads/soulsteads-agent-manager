@@ -36,9 +36,13 @@
         <div id="key-field">
           <label for="key" id="key-label">Access key</label>
           <input autocomplete="off" type="password" id="key" aria-describedby="problem" required />
-          <details id="enrollment-help" hidden>
+          <details id="enrollment-help" class="signin-help" hidden>
             <summary>Where to find the enrollment code</summary>
             <p>Run <code>account-enrollment</code> using the command printed by the installer, in a private terminal on the Manager host. The one-time code is valid for 30 minutes.</p>
+          </details>
+          <details id="access-key-help" class="signin-help" hidden>
+            <summary>Where to find the access key</summary>
+            <p>On the Manager host, it is the private <code>key</code> file in the Manager state directory, normally <code>~/.soulsteads-agent-manager/key</code>. Do not paste it into chat, tickets, or URLs.</p>
           </details>
         </div>
         <div id="username-field" hidden>

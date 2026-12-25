@@ -2841,6 +2841,27 @@
         visibleRows = issues;
       else if (selectedFinding !== "offline")
         visibleRows = issues.filter((row) => row.findings.includes(selectedFinding));
+      const firstRun = !selectedFinding && !q && !group && !host && !kind && machines.length && !offline.length &&
+        all.length && all.every(({ r }) => r.kind === "manager");
+      if (firstRun) {
+        const local = machines.find((machine) => machine.id === "local") || machines[0];
+        const go = (view, defaults = null) => {
+          navigate(view, () => { setupDefaults = defaults; });
+          focusContent();
+        };
+        out.append(box("card",
+          el("h2", "Manager is running. Add your first team tool."),
+          text("Overview only sees Manager itself so far. Register Workboard to give your team a shared board for agent work, browse Software for other Soulsteads products, or add another machine."),
+          box("row controls",
+            btn("Register Workboard", () => go("Setup", {
+              task: "register", scope: "existing", node: local.id, kind: "workboard",
+              id: "team-board", agent: "team", port: "7878", app: "http://127.0.0.1:7878/",
+            }), "primary"),
+            btn("Browse Software", () => go("Software"), "inspect"),
+            btn("Add machine", () => go("Machines"), "inspect"),
+          ),
+        ));
+      }
       out.append(el("h2", selectedFinding ? findings[selectedFinding] : "Inventory results"));
       paginate([...visibleMachines, ...visibleRows], (page) => grid(page.map((row) => {
         if (row.r) return resource(row);
@@ -3206,6 +3227,8 @@
     $("owner-heading").textContent = setup ? "Create the first owner account" : "Sign in";
     $("enrollment-help").hidden = mode !== "enrollment";
     $("enrollment-help").open = false;
+    $("access-key-help").hidden = mode !== "legacy";
+    $("access-key-help").open = false;
     $("username-field").hidden = !(setup || account);
     $("owner-username").required = setup || account;
     $("generate-field").hidden = !setup;

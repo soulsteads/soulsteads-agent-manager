@@ -355,7 +355,7 @@ def test_relative_checkout_ignores_cdpath():
 
 
 def test_no_login_session():
-    service_guide = 'https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#first-install'
+    service_guide = 'https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#if-the-service-installer-cannot-start'
     for platform, manager, hint in (
         ('Linux', 'systemctl', 'normal login shell'),
         ('Darwin', 'launchctl', 'from Terminal'),
@@ -369,6 +369,7 @@ def test_no_login_session():
                                     env=env, cwd=home, capture_output=True, text=True, timeout=10)
             assert result.returncode == 1, result.stderr
             assert hint in result.stderr and 'Nothing was installed.' in result.stderr, result.stderr
+            assert 'foreground evaluation' in result.stderr, result.stderr
             assert service_guide in result.stderr, result.stderr
             assert set(home.rglob('*')) == before
         print(f'PASS: {platform} installer gives no-session recovery guidance before writes')

@@ -235,12 +235,12 @@ dialog,
   margin: 0 0 18px;
 }
 
-#enrollment-help {
+.signin-help {
   margin: 8px 0;
   font-size: .9rem;
 }
 
-#enrollment-help summary {
+.signin-help summary {
   cursor: pointer;
 }
 

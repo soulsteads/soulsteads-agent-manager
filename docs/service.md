@@ -21,9 +21,11 @@ For a release archive or Debian package, follow the [packaged install guide](pac
 
 ### If the service installer cannot start
 
-An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured. Installing the CLI with Homebrew or a release archive does not require a running service manager, but starting the service does.
+An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured for the persistent service.
 
-On macOS, run the installer in Terminal from your logged-in desktop, not an SSH-only login with no desktop session.
+For evaluation in a container, SSH-only session, or other environment without a user service manager, install the CLI only (Homebrew or a release archive) and run the console in the foreground with a private state directory. Follow [Start the web console](operations.md#start-the-web-console); that path does not create a login service, and stopping the foreground process stops Manager.
+
+On macOS, run the installer in Terminal from your logged-in desktop, not an SSH-only login with no desktop session. The same CLI-only foreground path is available for evaluation.
 
 ### Homebrew (macOS and Linux)
 

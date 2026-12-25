@@ -128,6 +128,9 @@ async function api(url, resource) {
 
 test("Manager registration produces a TCP-only policy the real node accepts", async (t) => {
   const { field, plan, blocks, build } = await setup(t);
+  const componentOptions = await field("Component").locator("option").evaluateAll((options) => options.map((option) => option.value));
+  for (const unsupported of ["acp", "computer", "chat-connector", "skillstore-rust"])
+    assert.equal(componentOptions.includes(unsupported), false, unsupported);
   const draft = privateDir(root, "new-manager");
   await field("Node policy file").fill(nodePolicy(draft));
   // Values entered for another kind must not leak when switching to Manager.
@@ -240,9 +243,10 @@ test("add to an installed machine without repeating its node or machine identity
   assert(inventory[0].resources.every((r) => r.listening && !r.actions.length));
   assert.equal(fs.readFileSync(fleetPolicy(installed), "utf8"), before);
 
-  await field("Native web URL").fill("https://fixture.invalid/");
+  await field("Native web URL").fill("http://127.0.0.1:7878");
   await build();
   const [sameResource, app] = await blocks();
+  assert.match(app, /url = "http:\/\/127\.0\.0\.1:7878\//);
   assert.equal(sameResource, addition);
   assert.match(app, /^\[\[app\]\]\nnode = "local"\nresource = "gateway-probe"/);
   assert.doesNotMatch(app, /\[\[machine\]\]/);
