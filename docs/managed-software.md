@@ -201,12 +201,15 @@ a Vault-backed SSH host, the same approved, unlocked Vault session is required
 to confirm.
 
 In **Software**, select the SSH host, then **Check SSH Workboard install →
-Review Workboard installation → Confirm Workboard installation**. The host
+Review Workboard installation → Confirm Workboard installation**. Note the exact
+destination shown in the review before confirming, in case the console closes.
+The host
 rechecks the pinned archive, policy, and reviewed destination before publishing
 the executable and receipt. If the node's confirmation reply cannot be verified,
 Manager reads back only the original review binding. If it cannot verify that
-binding or the console connection was lost, check the receipt in the originally
-reviewed directory directly on the SSH host before reviewing again. Current
+binding, the console shows the original destination, not the currently configured
+one. If the console closes, use the directory you noted before confirming. Check
+the receipt there directly on the SSH host before reviewing again. Current
 status is not evidence for an earlier grant. No automatic install retry occurs. An installed
 package is not a running Workboard: Manager does not configure it, create a
 database, register or start a service, or expose it on the network.

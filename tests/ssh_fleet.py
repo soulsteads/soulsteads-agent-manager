@@ -370,6 +370,10 @@ root = {quoted(installed)}
     confirm = {"ticket": preview["ticket"], "release": preview["release"]}
     require(preview["release"] == before["release"] == "v0.5.0"
             and preview["archive_sha256"] == before["archive_sha256"], "wrong release preview")
+    require(preview.get("install_directory") == str(installed / "soulsteads-agent-workboard-v0.5.0"),
+            "preview did not identify the exact SSH installation directory")
+    require("install_directory" not in before, "status disclosed the owner-only review path")
+    api(url, owner, route + "/confirm", dict(confirm, install_directory=str(installed)), status=422)
     require(not list(installed.iterdir()), "preview published files")
     # A change on the host invalidates the review, even for an active owner.
     policy.write_text(policy.read_text().replace("install = true", "install = false"))
@@ -388,11 +392,14 @@ root = {quoted(installed)}
             "a different install directory identity was admitted")
     require(not list(installed.iterdir()) and not list((root / "previous-install-root").iterdir()),
             "stale review published files")
-    if "WORKBOARD_BROWSER_NODE" in os.environ:
+    def browser(*destinations):
         fixture = Path(__file__).with_name("workboard-ssh-install.cjs")
-        result = subprocess.run([binary("WORKBOARD_BROWSER_NODE"), fixture, url, root],
+        result = subprocess.run([binary("WORKBOARD_BROWSER_NODE"), fixture, url, root, *destinations],
                                 env=dict(os.environ, TMPDIR="/tmp"), timeout=60, check=False)
         require(result.returncode == 0, "Chromium SSH install failed")
+
+    if "WORKBOARD_BROWSER_NODE" in os.environ:
+        browser()
         print("PASS: Chromium canceled, confirmed, and read back the remote Workboard install")
     else:
         preview = api(url, owner, route + "/preview", {})
@@ -424,14 +431,29 @@ root = {quoted(installed)}
         (root / "drop-ack").touch()
         review = api(url, owner, route + "/preview", {})
         confirm = {"ticket": review["ticket"], "release": review["release"]}
-        outcome = api(url, owner, route + "/confirm", confirm)["outcome"]
-        require(outcome == expected and not (root / "drop-ack").exists(),
+        result = api(url, owner, route + "/confirm", confirm)
+        require(result["outcome"] == expected and not (root / "drop-ack").exists(),
                 "lost install reply was not reconciled against the reviewed binding")
+        require(review.get("install_directory") == str(attempted / board.name)
+                and result.get("install_directory") == review["install_directory"],
+                "lost reply did not preserve the originally reviewed installation directory")
         require((attempted / board.name / "install-receipt.json").is_file(), "no receipt at attempted destination")
         api(url, owner, route + "/confirm", confirm, status=409)
         if mode == "switch":
             require(not list(replacement.iterdir()) and api(url, owner, route)["outcome"] == "archive_verified",
                     "changed grant is not a separate empty install destination")
+    if "WORKBOARD_BROWSER_NODE" in os.environ:
+        attempted, replacement = root / "browser attempted", root / "browser replacement"
+        for parent in (attempted, replacement):
+            parent.mkdir(mode=0o700)
+        policy.write_text(enrolled_at(attempted))
+        (root / "next-policy.toml").write_text(enrolled_at(replacement))
+        (root / "drop-ack").touch()
+        browser(attempted / board.name, replacement / board.name)
+        require((attempted / board.name / "install-receipt.json").is_file()
+                and not list(replacement.iterdir()) and not (root / "drop-ack").exists(),
+                "browser recovery did not leave the receipt at the original destination")
+        print("PASS: Chromium retained the original directory after the grant switched and both replies were lost")
     policy.write_text(original)
     print("PASS: owner and node grants, pinned staged Workboard over restricted SSH, and exact lost-reply reconciliation")
 

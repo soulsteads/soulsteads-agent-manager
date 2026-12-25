@@ -30,8 +30,8 @@ impl NativeProduct {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn directory(self) -> &'static str {
+    // A non-Linux console also validates destinations from Linux helpers.
+    pub(crate) fn directory(self) -> &'static str {
         match self {
             Self::Messaging => "soulsteads-agent-messaging-v0.7.0",
             Self::Workboard => "soulsteads-agent-workboard-v0.5.0",
@@ -333,6 +333,10 @@ pub(crate) struct ObservationPolicy {
 }
 
 impl ObservationPolicy {
+    pub(crate) fn install_directory(&self, product: NativeProduct) -> std::path::PathBuf {
+        self.root.join(product.directory())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.inspect

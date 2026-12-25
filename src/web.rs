@@ -88,6 +88,7 @@ enum NativeReview {
     WorkboardSsh {
         revision: String,
         vault_session: Option<uuid::Uuid>,
+        install_directory: String,
     },
 }
 
@@ -203,6 +204,7 @@ async fn native_install_preview_inner(
             let WorkboardOutcome::Ready {
                 revision,
                 archive_sha256,
+                install_directory,
             } = result
             else {
                 return Err(Code::BAD_GATEWAY);
@@ -212,6 +214,7 @@ async fn native_install_preview_inner(
                 NativeReview::WorkboardSsh {
                     revision,
                     vault_session,
+                    install_directory,
                 },
                 archive_sha256,
             )
@@ -230,6 +233,14 @@ async fn native_install_preview_inner(
         return Err(Code::TOO_MANY_REQUESTS);
     }
     let ticket = uuid::Uuid::new_v4();
+    let mut response =
+        json!({"ticket": ticket, "release":product.version(), "archive_sha256": sha});
+    if let NativeReview::WorkboardSsh {
+        install_directory, ..
+    } = &review
+    {
+        response["install_directory"] = json!(install_directory);
+    }
     reviews.insert(
         ticket,
         PendingNativeReview {
@@ -240,9 +251,7 @@ async fn native_install_preview_inner(
             review,
         },
     );
-    Ok(Json(
-        json!({"ticket": ticket, "release":product.version(), "archive_sha256": sha}),
-    ))
+    Ok(Json(response))
 }
 
 #[derive(serde::Deserialize)]
@@ -370,7 +379,7 @@ async fn native_install_confirm_inner(
         );
         Ok(())
     };
-    let outcome = match (target, pending.review) {
+    let (outcome, install_directory) = match (target, pending.review) {
         (NativeTarget::Local(policy), NativeReview::Local(review)) => {
             let installed = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
@@ -381,15 +390,25 @@ async fn native_install_confirm_inner(
             .await
             .map_err(storage_error)?
             .is_ok();
-            if installed {
-                "installed"
-            } else {
-                "unconfirmed"
-            }
+            (
+                if installed {
+                    "installed"
+                } else {
+                    "unconfirmed"
+                },
+                None,
+            )
         }
-        (NativeTarget::WorkboardSsh(_), NativeReview::WorkboardSsh { revision, .. }) => {
+        (
+            NativeTarget::WorkboardSsh(_),
+            NativeReview::WorkboardSsh {
+                revision,
+                install_directory,
+                ..
+            },
+        ) => {
             // Finish one bounded dispatch even if the browser disconnects.
-            tokio::spawn(async move {
+            let outcome = tokio::spawn(async move {
                 let _permit = permit;
                 if verify_owner(&app).is_err() {
                     return "unconfirmed";
@@ -431,11 +450,16 @@ async fn native_install_confirm_inner(
                 "unconfirmed"
             })
             .await
-            .map_err(storage_error)?
+            .map_err(storage_error)?;
+            (outcome, Some(install_directory))
         }
         _ => return Err(Code::CONFLICT),
     };
-    Ok(Json(json!({"outcome": outcome})))
+    let mut response = json!({"outcome": outcome});
+    if let Some(directory) = install_directory {
+        response["install_directory"] = json!(directory);
+    }
+    Ok(Json(response))
 }
 
 async fn messaging_install_status(

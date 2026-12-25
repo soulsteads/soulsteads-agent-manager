@@ -37,6 +37,7 @@ pub(crate) enum Outcome {
     Ready {
         revision: String,
         archive_sha256: String,
+        install_directory: String,
     },
     Installed {
         revision: String,
@@ -66,10 +67,12 @@ impl Reply {
                     Outcome::Ready {
                         revision,
                         archive_sha256,
+                        install_directory,
                     },
                 ) => {
                     valid_revision(revision)
                         && messaging_artifact::is_pinned_workboard(archive_sha256)
+                        && valid_install_directory(install_directory)
                 }
                 (Operation::Confirm { revision }, Outcome::Installed { revision: actual }) => {
                     actual == revision && valid_revision(actual)
@@ -80,6 +83,24 @@ impl Reply {
                 _ => false,
             }
     }
+}
+
+fn valid_install_directory(value: &str) -> bool {
+    let path = Path::new(value);
+    path.is_absolute()
+        && path
+            .components()
+            .collect::<std::path::PathBuf>()
+            .as_os_str()
+            == path.as_os_str()
+        && path.parent().is_some_and(|parent| parent != Path::new("/"))
+        && !path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        && path
+            .file_name()
+            .is_some_and(|name| name == PRODUCT.directory())
+        && !value.chars().any(char::is_control)
 }
 
 fn revision(node: &str, policy: &str, binding: &InstallBinding) -> Result<String> {
@@ -107,9 +128,18 @@ pub(crate) fn run(file: &Path, node: &str, operation: Operation) -> Result<Reply
         Operation::Preview => {
             let grant = grant.context("SSH Workboard installation not enrolled")?;
             let binding = messaging_artifact::review_install(PRODUCT, &grant)?;
+            let destination = grant.install_directory(PRODUCT);
+            let install_directory = destination
+                .to_str()
+                .context("install directory is not UTF-8")?;
+            ensure!(
+                valid_install_directory(install_directory),
+                "invalid install directory for review"
+            );
             Outcome::Ready {
                 revision: revision(node, &retained.text, &binding)?,
                 archive_sha256: binding.archive_sha256,
+                install_directory: install_directory.into(),
             }
         }
         Operation::Confirm { revision: expected } => {

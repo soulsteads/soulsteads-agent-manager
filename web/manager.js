@@ -2487,9 +2487,7 @@
         const remote = target?.transport === "ssh" || Boolean(target?.vault_ssh);
         const supported = target?.online && (remote ? entry.kind === "workboard" : target.transport === "local");
         const lane = remote && entry.kind === "workboard" ? "SSH" : "local";
-        const unconfirmed = remote
-          ? "Installation outcome unknown. Verify the receipt in the originally reviewed directory on the SSH host before retrying. Current install status may describe a different directory."
-          : "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+
         const status = text(entry.kind === "workboard"
           ? "Select an available local or SSH machine to inspect its owner's staged Workboard install."
           : `Select an available local machine to inspect its owner's staged ${label} install.`);
@@ -2517,8 +2515,19 @@
             if (!current(ownerSession)) return;
             if (result.release !== version || result.archive_sha256 !== digest ||
                 !/^[0-9a-f-]{36}$/.test(result.ticket || "")) throw Error("invalid review");
-            status.textContent = `Install only ${label} ${version} on ${machineLabel(target)}${remote ? " over enrolled SSH" : ""} into the owner's enrolled unused directory. No service starts. Review expires in five minutes.`;
+            const directory = result.install_directory;
+            if (remote && (typeof directory !== "string" || !directory.startsWith("/"))) throw Error("missing SSH install destination");
+            status.textContent = `Install only ${label} ${version} on ${machineLabel(target)}${remote ? " over enrolled SSH" : " into the owner's enrolled unused directory"}. No service starts. Review expires in five minutes.`;
+            if (remote) status.append(" Destination: ", el("code", directory));
             status.append(" SHA-256: ", el("code", digest));
+            const showUnconfirmed = () => {
+              if (remote) {
+                status.textContent = "Installation outcome unknown. Before retrying, verify the receipt on the SSH host in ";
+                status.append(el("code", directory), ". Current install status may describe a different directory.");
+              } else {
+                status.textContent = "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+              }
+            };
             controls.append(btn(`Confirm ${label} installation`, async () => {
               if (!current(ownerSession)) return;
               controls.replaceChildren();
@@ -2527,14 +2536,16 @@
               try {
                 const response = await api(base + "/confirm", { ticket: result.ticket, release: result.release });
                 if (!current(ownerSession)) return;
-                status.textContent = response.outcome === "installed"
-                  ? `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`
-                  : response.outcome === "receipt_matches" && remote
-                  ? "The confirmation reply was not verified, but the reviewed destination contains a matching binary and receipt. Runtime and service health remain unverified."
-                  : unconfirmed;
+                if (response.outcome === "installed") {
+                  status.textContent = `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`;
+                } else if (response.outcome === "receipt_matches" && remote) {
+                  status.textContent = "The confirmation reply was not verified, but the reviewed destination contains a matching binary and receipt. Runtime and service health remain unverified.";
+                } else {
+                  showUnconfirmed();
+                }
               } catch (error) {
                 if (!current(ownerSession) || failed(error)) return;
-                status.textContent = unconfirmed;
+                showUnconfirmed();
               } finally {
                 if (current(ownerSession)) inspect.disabled = false;
               }
