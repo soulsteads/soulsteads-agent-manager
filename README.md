@@ -6,42 +6,28 @@
 [![GitHub Actions checks](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/soulsteads/soulsteads-agent-manager/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-informational?logo=rust)](Cargo.toml)
 
-**Manage Hermes, OpenClaw and Soulsteads agents across machines from one private web console.** If a gateway needs a restart, check which agents share it before you interrupt them. You can see where each enrolled agent runs and manage services you have access to without opening a terminal on every machine.
+[![Latest GitHub release](https://img.shields.io/github/v/release/soulsteads/soulsteads-agent-manager)](https://github.com/soulsteads/soulsteads-agent-manager/releases/latest)
+![Status: early release](https://img.shields.io/badge/status-early%20release-yellow)
 
-Each machine decides what you can see and control. Your agents keep running without Manager.
+**Manage your AI agents from one place.**
 
-<a id="start-the-web-console"></a>
-## Quickstart
+Agent Manager gives your team a self-hosted web console for Hermes, OpenClaw and Soulsteads agents across machines. See where enrolled agents run, identify missing resources, and check which agents share a service before you restart it. Each machine decides what you can see and control, and your agents keep running without Manager.
 
-**Bash** sets up Manager and starts your private web console. Run this as your own user in a Linux login session with systemd or from your macOS desktop. [System requirements](docs/service.md#first-install)
-
-```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
-```
-
-Open the printed address in a browser on the same machine. If the console asks for a one-time enrollment code, run the command printed by the installer on the Manager host, enter the code and create your owner login. Then sign in with your username and password. Older installations may use the existing private access or setup key instead. To check the install, open **Machines** and look for **local**. No agents are enrolled yet. [First sign-in and remote access](docs/service.md#first-sign-in)
-
-**Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
-
-```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
-```
-
-Follow the printed PATH instructions if needed. Or install with Homebrew:
-
-```sh
-brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git
-brew trust --formula soulsteads/manager/soulsteads-agent-manager
-brew install soulsteads/manager/soulsteads-agent-manager
-```
-
-To set up the persistent user service, use the first Bash command above or [start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux). [All guides](docs/guide.md).
+**[Get started](#quickstart) · [Before you start](#before-you-start) · [See the inventory](#see-agent-manager-in-action) · [All guides](docs/guide.md)**
 
 ## See Agent Manager in action
 
 Start in **Overview** in Agent inventory to see which machines are reporting and what needs a closer look. Here, one machine is unavailable and another reports a missing router configuration.
 
 ![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
+
+*Screenshots show demo data in Agent inventory.*
+
+## What you can do
+
+- **Find an agent’s dependencies.** See its registered machines, services and configuration resources together.
+- **Plan a service restart.** Check the agents that share a gateway and use only controls you have permission to operate.
+- **Start small.** Enroll one machine in read-only mode, then add other machines or authorized controls when needed.
 
 ### Before you restart a shared gateway
 
@@ -60,7 +46,48 @@ Open an agent to see its registered resources grouped by machine. This example s
 
 </details>
 
-*Screenshots show demo data in Agent inventory.*
+## Before you start
+
+- **Choose the right tool:** if you only want to chat with one coding agent, start with [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging). Add Manager when you need to see and manage enrolled agents across machines.
+- **Expect an empty inventory:** the first install creates the local console, not automatic discovery or enrollment. After signing in, [add your first profile](docs/service.md#add-your-first-profile).
+- **Check your platform:** Linux (glibc 2.39+, systemd user session) or macOS (desktop session), on x86-64 and ARM64; Bash, curl and OpenSSL. No Windows package is published.
+
+<a id="start-the-web-console"></a>
+## Quickstart
+
+**Bash** installs the checksum-pinned release and starts your private web console. Run it as your own user, not with `sudo`. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+```
+
+Open the printed address in a browser on the same machine and follow the prompt you see:
+
+- **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of the currently pinned release.
+- **One-time enrollment code:** On the Manager host, run the command printed by the installer. In the browser, enter the code, create your owner login, and sign in with your username and password. Save the password in a password manager: password reset and rotation are not yet provided for this login.
+- **Private setup key:** If an older installation shows this prompt, follow the [first sign-in guide](docs/service.md#first-sign-in) to set up your account.
+
+See [first sign-in and remote access](docs/service.md#first-sign-in) for more details.
+
+**First success:** sign in, open **Machines**, and look for **local** with its **console** resource. This confirms the console is running, not that an agent is enrolled or ready.
+
+**Install the CLI only** if you don't want to start a service yet. Bash downloads the same published Manager release as Homebrew, without a checkout or a compiler:
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+```
+
+Follow the printed PATH instructions if needed. Or install with Homebrew:
+
+```sh
+brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git
+brew trust --formula soulsteads/manager/soulsteads-agent-manager
+brew install soulsteads/manager/soulsteads-agent-manager
+```
+
+To set up the persistent user service, use the first Bash command above or [start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux). [All guides](docs/guide.md).
+
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Your existing agent runtimes and services remain separate.*
 
 ## Guides
 
