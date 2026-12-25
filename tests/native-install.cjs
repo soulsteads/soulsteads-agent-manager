@@ -171,9 +171,11 @@ async function main() {
       assert.equal(observed.outcome, "archive_verified", kind);
       assert.equal(observed.install_granted, true);
       assert.equal(observed.release, version);
-      if (kind === "workboard" && process.env.NATIVE_BROWSER === "1") {
+      assert.equal(observed.expected_asset, basename(process.env[kind.toUpperCase() + "_ARCHIVE"]));
+      assert.equal(observed.detail, null);
+      if (["workboard", "router"].includes(kind) && process.env.NATIVE_BROWSER === "1") {
         const { chromium } = require("playwright");
-        browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined });
+        browser ||= await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined });
         const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
         await page.goto(url + "/?view=software");
         await page.getByLabel("Access key").fill(key);
@@ -188,9 +190,34 @@ async function main() {
         await page.getByRole("button", { name: `Review ${label} installation` }).click();
         const confirm = page.getByRole("button", { name: `Confirm ${label} installation` });
         await confirm.waitFor();
-        assert.deepEqual(readdirSync(dest), []);
+        assert(!readdirSync(dest).includes(directory));
         await confirm.click();
-        await page.getByText("Workboard binary and receipt verified.", { exact: false }).waitFor({ timeout: 60000 });
+        await page.getByText(`${label} binary and receipt verified.`, { exact: false }).waitFor({ timeout: 60000 });
+        const card = page.locator(".software-card").filter({ has: page.getByRole("heading", { name: label, exact: true }) });
+        const setup = card.getByRole("link", { name: kind === "router" ? "Set up the installed Model Router v0.4.0" : "Setup and usage for v0.5.0", exact: true });
+        const href = kind === "router"
+          ? "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-model-router-v040"
+          : "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/docs/operations.md#quickstart-options";
+        async function checkGuidance() {
+          await setup.waitFor();
+          await card.getByText(`Package: ${label} ${version}, binary and receipt checked.`).waitFor();
+          await card.getByText("Service and app readiness: not checked by the installer.").waitFor();
+          await card.getByText("No enrolled service reported on this machine.", { exact: false }).waitFor();
+          assert.equal(await setup.getAttribute("href"), href);
+          if (kind === "router") {
+            await card.getByText("already running same-host OpenAI-compatible model server", { exact: false }).waitFor();
+            await card.getByText("absolute path with --binary", { exact: false }).waitFor();
+            assert.equal(await card.getByRole("link", { name: "Review the tagged Router setup script" }).getAttribute("href"),
+              "https://github.com/soulsteads/soulsteads-model-router/blob/v0.4.0/install.sh");
+            assert.equal(await card.getByRole("link", { name: /^Setup and usage/ }).count(), 0);
+          }
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        }
+        await checkGuidance();
+        await page.getByRole("button", { name: `Check local ${label} install` }).click();
+        await card.getByText("Installed binary matches its recorded receipt.", { exact: false }).waitFor();
+        await checkGuidance();
+        await page.close();
       } else {
         const approved = await review(kind);
         assert.equal(approved.release, version);
@@ -214,6 +241,14 @@ async function main() {
       const command = spawnSync(join(installed, binary), ["--version"], { encoding: "utf8", timeout: 10000 });
       assert.equal(command.status, 0, kind + ": " + command.stderr);
       assert(command.stdout.includes(version.slice(1)), kind + ": " + command.stdout);
+      if (kind === "router" && process.env.ROUTER_SETUP_SCRIPT) {
+        assert.equal(receipt.install_directory, installed);
+        const check = spawnSync("python3", [join(__dirname, "router-installed-setup.py"), process.env.ROUTER_SETUP_SCRIPT,
+          join(receipt.install_directory, binary)], { encoding: "utf8", timeout: 180000 });
+        assert.equal(check.status, 0, "Router installed-binary setup: " + check.stderr);
+        assert(check.stdout.includes("PASS: installed Router v0.4.0 setup"), check.stdout);
+        console.log(check.stdout.trim());
+      }
       console.log(kind + ": pinned archive, owner confirmation, receipt and binary version verified");
       if (kind === "workboard") await verifyWorkboardSetup(join(installed, binary), root);
     }

@@ -144,12 +144,69 @@ No product is configured or started by this operation. ACP installs its
 network-enabled CLI only; Manager does not start a listener, spawn agents,
 or configure network credentials.
 
+When the staged archive is absent or rejected, Software links to the exact
+catalog release and the local enrollment instructions, not to a generic
+latest release that may be incompatible with the adapter. The observation
+also distinguishes unsupported host or unverified glibc prerequisites,
+missing or rejected archive, and unavailable private destination; the
+expected archive is a pinned filename, not a browser-supplied path. After a confirmed
+install or matching receipt it displays the package version and a separate
+configuration/runtime checklist, with a setup guide for the matching release.
+Registered units on the selected machine are explicitly separate observations;
+their state does not prove they run the installed package. Follow the product's
+setup guide and verify readiness before registering or starting a user service.
+
+### Use the installed Model Router v0.4.0
+
+The verified Manager installation contains a versioned binary and
+`install-receipt.json`, not a configured Router or a PATH installation.
+v0.4.0 requires an already running same-host model server that responds at
+`/health` and supports OpenAI-compatible `/v1/models` and
+`/v1/chat/completions`. Know its exact model ID and tested context limit.
+Empty-catalog setup is not available in this release.
+
+On the selected local host, read the receipt in the enrolled private root's
+`soulsteads-model-router-v0.4.0` directory. Set `ROUTER` to the receipt's
+absolute `install_directory` with `/soulsteads-router` appended. Substitute
+your own path, upstream address, model ID and context limit before running:
+
+```bash
+ROUTER='/absolute/receipt/install_directory/soulsteads-router'
+"$ROUTER" --version
+```
+
+Expect `soulsteads-router 0.4.0`. If this differs or the file is unavailable,
+return to Software and check the matching receipt. Do not use a different
+binary from PATH. [Review the v0.4.0 setup script](https://github.com/soulsteads/soulsteads-model-router/blob/v0.4.0/install.sh),
+then, with Bash and Python 3 installed, use that tagged script and your
+absolute binary path. Use a new state directory with an existing parent:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-model-router/v0.4.0/install.sh -o router-setup.sh
+bash router-setup.sh --binary "$ROUTER" --upstream http://127.0.0.1:8000/v1 \
+  --model YOUR_MODEL_ID --context 8192 --state "$HOME/router-first-run"
+```
+
+Keep `--binary "$ROUTER"`: without it the script may find an unrelated
+executable on PATH or download its fallback release, and that fallback is
+not supported on ARM64. Do not pass `--download`. The script validates the
+policy and verifies a local text completion, then runs in the foreground.
+It prints the private client-key location, not the key. Ctrl-C stops the
+Router; restart with the printed executable and policy. This is a client
+quickstart, not operator sign-in or user-service registration. Do not
+register a service until you have separately verified the intended policy
+and runtime readiness.
+
 The optional actual-release fixture exercises the typed Manager endpoints and
 independent CLI version checks on a disposable Linux owner installation:
 set `WORKBOARD_ARCHIVE`, `ROUTER_ARCHIVE`, `HARNESS_ARCHIVE` and `MANAGER_BIN`,
 then `node tests/native-install.cjs`. Optionally supply `GATEWAY_ARCHIVE`,
-`FORGE_ARCHIVE`, `COMPUTER_ARCHIVE` and `ACP_ARCHIVE`. Add `NATIVE_BROWSER=1` to test Workboard
-confirmation through actual Chromium with Playwright.
+`FORGE_ARCHIVE`, `COMPUTER_ARCHIVE` and `ACP_ARCHIVE`. Add `NATIVE_BROWSER=1`
+to test Workboard and Model Router confirmation and receipt guidance through
+actual Chromium with Playwright. Set `ROUTER_SETUP_SCRIPT` to the reviewed
+v0.4.0 setup script to verify a local fixture completion with the receipt
+binary absent from PATH.
+
 The Workboard portion also invokes the **installed** v0.5.0 binary's own
 `setup` against a disposable private database, opens its independent loopback
 HTTP dashboard, rejects an invalid key, creates an authenticated issue, then

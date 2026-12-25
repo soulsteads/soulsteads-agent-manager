@@ -61,7 +61,18 @@ jobs:
             https://github.com/soulsteads/soulsteads-agent-messaging/releases/download/v0.7.0/soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz -o "$archive"
           printf '%s  %s\n' 700fc449de731091f72675c21985e68a0847ce11c74e040301b8b49a72d42275 "$archive" | sha256sum -c -
           MESSAGING_API_ONLY=1 MESSAGING_ARCHIVE="$archive" MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/messaging-install.cjs
-      - name: Verify additional native product installations through the real API
+      - name: Verify Software onboarding in the packaged Chrome browser
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_BIN=/usr/bin/google-chrome
+          "$CHROMIUM_BIN" --version
+          browser_dir="$RUNNER_TEMP/manager-browser"
+          npm install --prefix "$browser_dir" --no-save --ignore-scripts --no-audit --no-fund 'playwright@1.65.1'
+          export NODE_PATH="$browser_dir/node_modules"
+          MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/software.cjs
+      - name: Verify additional native product installations through the real API and browser
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: |
@@ -75,6 +86,8 @@ jobs:
           download_verified 'https://github.com/soulsteads/soulsteads-agent-workboard/releases/download/v0.5.0/soulsteads-agent-workboard-linux-x86_64.tar.gz' "$WORKBOARD_ARCHIVE" '24df7ab7f52292b6a3bcff2b7483242bde33898a4f176368b05e63d3fe688a01'
           export ROUTER_ARCHIVE="$RUNNER_TEMP/soulsteads-model-router-linux-x86_64.tar.gz"
           download_verified 'https://github.com/soulsteads/soulsteads-model-router/releases/download/v0.4.0/soulsteads-model-router-linux-x86_64.tar.gz' "$ROUTER_ARCHIVE" '4ae3759de6bf6fbe5d66047978ea5d9508adbf86e270042d8dc62b013d2aef4c'
+          export ROUTER_SETUP_SCRIPT="$RUNNER_TEMP/router-v0.4.0-setup.sh"
+          download_verified 'https://raw.githubusercontent.com/soulsteads/soulsteads-model-router/c4763cb5c7d020fcd781a54b7606cbc74414d723/install.sh' "$ROUTER_SETUP_SCRIPT" '85476d3cf3ed705641118a75000d90b4ddf2e65f85891387fc94bc588c94af94'
           export HARNESS_ARCHIVE="$RUNNER_TEMP/soulsteads-harness-0.2.0-linux-amd64.tar.gz"
           download_verified 'https://github.com/soulsteads/soulsteads-agent-harness/releases/download/v0.2.0/soulsteads-harness-0.2.0-linux-amd64.tar.gz' "$HARNESS_ARCHIVE" '7e5fc14a871b8119b8a6269049757813a1dd38e39c17e2439dea3700b6bb7e91'
           export GATEWAY_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-gateway-linux-x86_64.tar.gz"
@@ -85,5 +98,6 @@ jobs:
           download_verified 'https://github.com/soulsteads/soulsteads-agent-computer/releases/download/v0.2.0/agent-computer-v0.2.0-x86_64-unknown-linux-gnu.tar.gz' "$COMPUTER_ARCHIVE" 'a501f4117998b9277d91cd9b36b9d16d1395931f4e0da7b5d940318b099909ce'
           export ACP_ARCHIVE="$RUNNER_TEMP/soulsteads-acp-v0.2.0-linux-x86_64.tar.gz"
           download_verified "https://github.com/soulsteads/soulsteads-acp/releases/download/v0.2.0/soulsteads-acp-v0.2.0-linux-x86_64.tar.gz" "$ACP_ARCHIVE" eb35b54caa87f4a6de20dd4b98d76005c537c0892310abfba570696248dc92ed
-          MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/native-install.cjs
+          CHROMIUM_BIN=/usr/bin/google-chrome NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules" \
+            NATIVE_BROWSER=1 MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/native-install.cjs
       - run: target/debug/soulsteads-agent-manager --version

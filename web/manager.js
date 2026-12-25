@@ -2484,9 +2484,56 @@
       if (["messaging", "workboard", "router", "harness", "gateway", "forge", "computer", "acp"].includes(entry.kind)) {
         const label = { messaging: "Messaging", workboard: "Workboard", router: "Model Router", harness: "Harness", gateway: "Gateway", forge: "Forge", computer: "Agent Computer", acp: "ACP" }[entry.kind];
         const target = host ? machines.find((m) => m.id === host) : null;
-        const status = text(`Select an available local machine to inspect its owner's staged ${label} install.`);
+        const disabledReason = !host ? "Select a machine first." : !target?.online
+          ? "The selected machine is unavailable. Reconnect it before inspecting an install."
+          : target.transport !== "local" || target.vault_ssh
+            ? "This native installation adapter is local only; use the official guide on the remote host."
+            : "";
+        const status = text(disabledReason || `Check the local owner's staged ${label} install.`);
         status.setAttribute("aria-live", "polite");
         const controls = box("row");
+        const guidance = box("row");
+        const stageGuide = () => {
+          guidance.replaceChildren(softwareExternal("Stage the exact catalog release", url + "/releases/tag/" + entry.tag),
+            softwareExternal("How to enroll a staged archive", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#" +
+              (entry.kind === "messaging" ? "observe-the-selected-local-install-in-manager" : "other-local-native-installs")));
+        };
+        const nextSetup = version => {
+          // Choose only the fixed catalog tag, never a server-provided URL.
+          if (version !== entry.tag) return;
+          const runtime = records.filter(({m}) => m.id === target.id);
+          const steps = el("ul");
+          steps.append(el("li", `Package: ${label} ${version}, binary and receipt checked.`));
+          steps.append(el("li", "Configuration: not checked. Complete the product-specific setup below."));
+          if (["acp", "harness", "computer"].includes(entry.kind)) {
+            steps.append(el("li", "Runtime: no process or service is started by this installation."));
+          } else {
+            steps.append(el("li", "Service and app readiness: not checked by the installer."));
+            const units = runtime.filter(({r}) => r.unit);
+            if (units.length) {
+              for (const {r} of units) {
+                const row = el("li", `Separate enrollment ${r.id}: ${serviceState(r)}. Not bound to this package receipt. `);
+                row.append(inspectMachineButton(target.id, r.id));
+                steps.append(row);
+              }
+            } else {
+              steps.append(el("li", "No enrolled service reported on this machine. Register it after the product's own setup."));
+            }
+          }
+          const setupGuide = {
+            messaging: "docs/PRIVATE-WORKSPACE.md#quickstart-private-browser-no-chat-bot",
+            workboard: "docs/operations.md#quickstart-options",
+          }[entry.kind] || "README.md";
+          guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine using the binary from the receipt. Verify the app independently before relying on it.`), steps);
+          if (entry.kind === "router" && version === "v0.4.0") {
+            guidance.append(text("This released Router requires an already running same-host OpenAI-compatible model server. It cannot initialize an empty model catalog."),
+              text("On the selected host, use install-receipt.json in the enrolled versioned directory. Append /soulsteads-router to its install_directory and pass that absolute path with --binary. Do not rely on PATH or use --download."),
+              softwareExternal("Set up the installed Model Router v0.4.0", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-model-router-v040"),
+              softwareExternal("Review the tagged Router setup script", url + "/blob/v0.4.0/install.sh"));
+          } else {
+            guidance.append(softwareExternal(`Setup and usage for ${version}`, url + "/blob/" + entry.tag + "/" + setupGuide));
+          }
+        };
         const base = !target ? "" : entry.kind === "messaging"
           ? `messaging-install/${encodeURIComponent(target.id)}`
           : `native-install/${encodeURIComponent(target.id)}/${entry.kind}`;
@@ -2502,6 +2549,7 @@
         async function preview(digest, version, ownerSession) {
           if (!current(ownerSession)) return;
           controls.replaceChildren();
+          guidance.replaceChildren();
           inspect.disabled = true;
           status.textContent = "Preparing a one-use installation review…";
           try {
@@ -2522,6 +2570,7 @@
                 status.textContent = response.outcome === "installed"
                   ? `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`
                   : "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
+                if (response.outcome === "installed") nextSetup(version);
               } catch (error) {
                 if (!current(ownerSession) || failed(error)) return;
                 status.textContent = "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
@@ -2554,6 +2603,7 @@
           if (!target || target.transport !== "local" || target.vault_ssh || !target.online) return;
           const ownerSession = session;
           controls.replaceChildren();
+          guidance.replaceChildren();
           inspect.disabled = true;
           status.textContent = "Checking the selected machine…";
           try {
@@ -2568,11 +2618,31 @@
               existing_unverified: "A versioned destination exists but does not match a valid receipt. Review it locally before any install.",
             };
             status.textContent = descriptions[result.outcome] || descriptions.unavailable;
+            const details = {
+              unsupported_host: " This native installer supports Linux x86-64 and ARM64 only.",
+              unsupported_libc: " The required glibc version could not be verified on this machine.",
+              root_unavailable: " The enrolled installation parent is unavailable or is not an existing canonical private directory.",
+              archive_missing: " The enrolled archive path is missing. Ask the host owner to stage the matching package.",
+              archive_invalid: " The enrolled archive could not be verified against its pinned name, length and checksum.",
+              destination_unavailable: " The versioned destination could not be inspected. Review it locally before continuing.",
+            };
+            if (Object.hasOwn(details, result.detail)) status.append(details[result.detail]);
+            if (result.detail === "unsupported_libc" && Number.isInteger(result.min_glibc_minor) &&
+                result.min_glibc_minor >= 0 && result.min_glibc_minor < 1000)
+              status.append(` Requires glibc 2.${result.min_glibc_minor} or newer.`);
+            if ((result.outcome === "not_enrolled" || result.outcome === "archive_rejected") &&
+                /^[A-Za-z0-9_.-]+\.tar\.gz$/.test(result.expected_asset || ""))
+              status.append(" Expected archive: ", el("code", result.expected_asset));
+            if (result.outcome === "not_enrolled" || result.outcome === "archive_rejected") stageGuide();
+            if (result.outcome === "receipt_matches") nextSetup(result.release);
             if (result.outcome === "archive_verified" && /^[a-f0-9]{64}$/.test(result.archive_sha256 || "") && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(result.release || "")) {
               status.append(" SHA-256: ", el("code", result.archive_sha256));
               if (result.install_granted)
                 controls.append(btn(`Review ${label} installation`, () => preview(result.archive_sha256, result.release, ownerSession), "inspect"));
-              else status.append(" This host permits observation only.");
+              else {
+                status.append(" This host permits observation only.");
+                stageGuide();
+              }
             }
           } catch (error) {
             if (!current(ownerSession) || failed(error)) return;
@@ -2582,7 +2652,7 @@
           }
         }, "inspect");
         inspect.disabled = !target?.online || target.transport !== "local" || Boolean(target.vault_ssh);
-        card.append(inspect, status, controls);
+        card.append(inspect, status, controls, guidance);
       }
       if (entry.kind === "skillstore") {
         const target = host ? machines.find((m) => m.id === host) : null;
