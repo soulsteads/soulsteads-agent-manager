@@ -508,6 +508,35 @@ pub(crate) fn policy_ids(file: &Path, node: &str) -> Result<HashSet<String>> {
     Ok(policy.resource.into_iter().map(|r| r.id).collect())
 }
 
+/// Offline-only administrative inventory: validate the existing policy
+/// schema, but do not admit effect-bearing or executable/provider grants.
+/// No path is opened and no resource is probed here.
+pub(crate) fn offline_admin_inventory_ids(text: &str, node: &str) -> Result<HashSet<String>> {
+    let policy: Policy =
+        toml::from_str(text).map_err(|_| anyhow::anyhow!("invalid node policy"))?;
+    ensure!(
+        policy.hermes_root.is_empty()
+            && policy.skillstore_install.is_none()
+            && policy.messaging_install_observation.is_none()
+            && policy.workboard_ssh_install.is_none()
+            && policy.native_install.is_empty()
+            && policy.hermes_skillstore_plugin.is_empty()
+            && policy.skillstore_backup.is_empty()
+            && policy.storage.is_empty()
+            && policy.docker.is_none()
+            && policy.resource.iter().all(|resource| !resource.control
+                && resource.cli.is_none()
+                && resource.hermes_plugins.is_none()),
+        "administrative offline inventory does not admit unqualified resource grants"
+    );
+    validate(&policy, node)?;
+    Ok(policy
+        .resource
+        .into_iter()
+        .map(|resource| resource.id)
+        .collect())
+}
+
 pub(crate) fn hermes_skillstore_plugin(
     file: &Path,
     node: &str,
