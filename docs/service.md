@@ -55,7 +55,7 @@ On a new installation, use the private terminal on the Manager host to issue
 a setup code (the installer prints the command):
 
 ```sh
-~/.soulsteads-agent-manager/bin/soulsteads-agent-manager account-enrollment ~/.soulsteads-agent-manager
+~/.soulsteads/bin/soulsteads-agent-manager account-enrollment ~/.soulsteads/manager
 ```
 
 Enter the **One-time enrollment code** in the first-run form, then choose a
@@ -76,7 +76,7 @@ Or create the account first from a private local terminal, after setting up
 the service directory:
 
 ```sh
-~/.soulsteads-agent-manager/bin/soulsteads-agent-manager account-setup ~/.soulsteads-agent-manager
+~/.soulsteads/bin/soulsteads-agent-manager account-setup ~/.soulsteads/manager
 ```
 
 The CLI prompts for a username and masks password entry. To generate a
@@ -105,7 +105,7 @@ Manager does not offer public exposure or self-registration.
 
 The installer checks a stable process ID, the sign-in page and rejection of unauthenticated inventory requests. After sign-in, confirm that **local** reports one resource, **console**. This checks Manager’s TCP port only. No agent, profile or remote machine is discovered automatically.
 
-All state is under `~/.soulsteads-agent-manager` (0700): `key` and (when set up) `owner-account.json` (0600), `bin/soulsteads-agent-manager`, `node.toml`, `fleet.toml` and `activity.db`. The service runs independently of your checkout. For CLI use, add `~/.soulsteads-agent-manager/bin` to your shell’s PATH.
+For new user service installations, configuration and private state are under `~/.soulsteads/manager` (0700): `key` and (when set up) `owner-account.json` (0600), `node.toml`, `fleet.toml` and `activity.db`. The service runs independently of your checkout. The executable is installed separately at `~/.soulsteads/bin/soulsteads-agent-manager`. For CLI use, add `~/.soulsteads/bin` to PATH. This is a new default; the installer does not migrate previous installations. Existing service definitions remain untouched.
 
 ### Private HTTPS reverse proxy
 

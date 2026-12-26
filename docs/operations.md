@@ -67,8 +67,8 @@ Open **Software** to find the official release and install guide for each releas
 Run `check-inventory` on the console machine with the intended port. For the installer defaults:
 
 ```sh
-state="$HOME/.soulsteads-agent-manager"
-"$state/bin/soulsteads-agent-manager" check-inventory "$state" --port 7810
+state="$HOME/.soulsteads/manager"
+"$HOME/.soulsteads/bin/soulsteads-agent-manager" check-inventory "$state" --port 7810
 ```
 
 This offline check reads the private directory and key, `fleet.toml`, and each local node policy. It checks machine IDs, resource grants, application origins and local app-to-resource references. Fix any errors before restarting. Unlike the running console, which can keep showing an app while a node is unavailable, this check requires every local policy and referenced resource to be defined.
@@ -267,7 +267,7 @@ Install the same Manager version on the remote machine, built for that host. Giv
 restrict,command="/opt/bin/soulsteads-agent-manager node /srv/manager/node.toml"
 ```
 
-Keep `ssh_config` and `fleet.toml` together in the active state directory: `$HOME/.soulsteads-agent-manager` for the service or `$HOME/manager-state` for the manual setup. In `ssh_config`, configure the exact alias, a dedicated identity and a previously verified host key file. Use absolute paths. The client requests the fixed command `soulsteads-manager-node`; the forced command above supplies its implementation. No credentials or executable paths are accepted from the browser.
+Keep `ssh_config` and `fleet.toml` together in the active state directory: `$HOME/.soulsteads/manager` for the service or `$HOME/manager-state` for the manual setup. In `ssh_config`, configure the exact alias, a dedicated identity and a previously verified host key file. Use absolute paths. The client requests the fixed command `soulsteads-manager-node`; the forced command above supplies its implementation. No credentials or executable paths are accepted from the browser.
 
 ```sshconfig
 Host west
@@ -280,7 +280,7 @@ Host west
 Append `[[machine]]` with `id = "west"` and `ssh = "west"` to `fleet.toml`. Set `id = "west"` in that node’s policy. Up to 64 machines report independently in parallel. Unavailable can mean an SSH, policy, version or timeout error. Check the forced command with this inventory request. For the manual setup, use the commented `state` assignment instead.
 
 ```sh
-state="$HOME/.soulsteads-agent-manager"
+state="$HOME/.soulsteads/manager"
 # state="$HOME/manager-state"
 printf '%s' '{"op":"inventory","node":"west"}' |
   ssh -F "$state/ssh_config" -T -oBatchMode=yes -oForwardAgent=no -oForwardX11=no \

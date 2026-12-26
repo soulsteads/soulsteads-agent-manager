@@ -13,7 +13,8 @@ Usage: bash install.sh [--port PORT] [--binary /absolute/path/to/soulsteads-agen
 
 Install a verified release when streamed to Bash, build this checkout with
 Cargo, or copy an explicitly selected Manager binary.
-Create private state in ~/.soulsteads-agent-manager and start a per-user service
+Create private configuration/state in ~/.soulsteads/manager, install commands
+under ~/.soulsteads/bin, and start a per-user service
 on Linux (systemd) or macOS (LaunchAgent). Listens on 127.0.0.1:7810 by default.
 No sudo, agent discovery, remote registration or service control grants.
 Existing installations are never overwritten. See docs/service.md for maintenance.
@@ -37,8 +38,26 @@ HELP
     # These paths are also literals in TOML, systemd or XML. Never expand arbitrary syntax.
     [[ ${HOME:-} =~ ^/[a-zA-Z0-9_./-]+$ && -O $HOME && $(cd "$HOME" && pwd -P) == "$HOME" ]] ||
         fail 'Use an owned, physical HOME path with simple directory names.'
-    state=$HOME/.$name
-    exe=$state/bin/$name
+    suite=$HOME/.soulsteads
+    state=$suite/manager
+    bin=$suite/bin
+    exe=$bin/$name
+    # Shared paths can already exist when another Soulsteads tool is installed.
+    # Neither follow a symlink nor trust a directory writable by other accounts.
+    check_dir() {
+        local path=$1 mode
+        [[ ! -L $path ]] || fail "Unsafe install directory: $path"
+        if [[ -e $path ]]; then
+            [[ -d $path && -O $path && $(cd "$path" && pwd -P) == "$path" ]] ||
+                fail "Unsafe install directory: $path"
+            mode=$(stat -c '%a' "$path" 2>/dev/null || stat -f '%Lp' "$path") ||
+                fail "Cannot inspect $path"
+            [[ $mode =~ ^[0-7]{1,4}$ ]] && (( (8#$mode & 0022) == 0 )) ||
+                fail "Unsafe install directory: $path"
+        fi
+    }
+    check_dir "$suite"
+    check_dir "$bin"
     [[ ! -e $state && ! -L $state ]] || fail "Refusing to replace $state; see docs/service.md."
     for tool in openssl curl; do command -v "$tool" >/dev/null || fail "Install $tool first."; done
     service_guide=https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#first-install
@@ -115,10 +134,38 @@ HELP
     [[ $binary = /* && -f $binary && -x $binary ]] || fail 'Choose an absolute executable path.'
     [[ $("$binary" --version) == "$name "* ]] || fail 'Expected an Agent Manager binary.'
 
+    # Permit a prior identical CLI-only install, never replace a different file.
+    check_dir "$suite"
+    check_dir "$bin"
+    if [[ -e $exe || -L $exe ]]; then
+        [[ -f $exe && ! -L $exe && -O $exe && -x $exe ]] && cmp -s "$binary" "$exe" ||
+            fail "Refusing to overwrite $exe"
+    fi
+    for shared in "$suite" "$bin"; do
+        if [[ ! -e $shared ]]; then mkdir -m 700 "$shared" || fail "Could not create $shared"; fi
+        check_dir "$shared"
+    done
     mkdir -m 700 "$state"
     trap 'printf "Setup incomplete. Inspect %s and %s before retrying. See docs/service.md.\n" "$state" "$file" >&2' ERR
-    mkdir "$state/bin"
-    install -m 700 "$binary" "$exe"
+    if [[ ! -e $exe && ! -L $exe ]]; then
+        # Publish exclusively from the private bin directory. A concurrent
+        # install cannot replace an existing command.
+        (
+            cd -P -- "$bin"
+            [[ $(pwd -P) == "$bin" && "$bin" -ef . ]] || fail "Install directory changed: $bin"
+            stage=$(mktemp -d ./.manager-install.XXXXXXXX)
+            trap 'rm -rf -- "$stage"' EXIT
+            install -m 700 "$binary" "$stage/$name"
+            [[ ! -e $name && ! -L $name ]] && ln -- "$stage/$name" . ||
+                fail "Refusing to overwrite $exe"
+            [[ ! -L $name && $name -ef $stage/$name && "$bin" -ef . ]] ||
+                fail "Could not verify $exe"
+        )
+    fi
+    check_dir "$suite"
+    check_dir "$bin"
+    [[ -f $exe && ! -L $exe && -O $exe && -x $exe ]] && cmp -s "$binary" "$exe" ||
+        fail "Could not verify $exe"
     if [[ -n $release ]]; then
         mkdir "$state/notices"
         cp -R "$release/LICENSE" "$release/NOTICE" "$release/dependency-notices" "$state/notices/"
@@ -203,6 +250,7 @@ PLIST
                     printf 'Open %s/\nSign in with the key stored in %s/key. Keep it private.\n' "$url" "$state"
                 fi
                 printf 'Installed %s\nService: %s\n' "$exe" "$file"
+                case :$PATH: in *":$bin:"*) ;; *) printf 'Use short command names: export PATH=%q:"$PATH"\n' "$bin";; esac
                 exit 0
             fi
         fi
