@@ -1,3 +1,7 @@
+// Internal system-policy prerequisite. No CLI or live service route may
+// consume it until all system-scope policy consumers have been qualified.
+#[cfg_attr(not(test), allow(dead_code))]
+mod admin_static;
 mod disk;
 mod docker;
 mod enrollment;
