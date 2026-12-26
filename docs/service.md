@@ -13,7 +13,7 @@ Use this guide to install the console on your own machine, create its first owne
 | [Package or release archive](packaged-install.md) | Use a particular checksummed artifact. |
 | [Existing or incomplete installation](#existing-or-incomplete-installation) | Preserve a service or state you already have. |
 
-The new shared directory defaults below describe current source. The installer also downloads a pinned release rather than compiling by default; check that release's package instructions before changing an existing installation.
+The no-clone installer from current source downloads a pinned **v0.2.0 executable**, rather than compiling. Its installation layout comes from the script you run; the executable determines the sign-in form. Fresh installation of v0.2.0 still uses an access key, not owner enrollment. The current-main installer uses the new shared paths below; service installers bundled in v0.2.0 archives, Debian packages and Homebrew retain their release-era paths. Use the exact paths printed by your installer.
 
 ## First install
 
@@ -73,6 +73,8 @@ brew_prefix="$(brew --prefix soulsteads/manager/soulsteads-agent-manager)" &&
     --binary "$brew_prefix/bin/soulsteads-agent-manager"
 ```
 
+The v0.2.0 Homebrew formula includes that release's service installer. Its service files use `~/.soulsteads-agent-manager` and its `bin/` subdirectory, not the current-main shared directory layout. Follow the printed path and access-key instructions.
+
 To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager`. For an existing service, follow the [binary upgrade instructions](#existing-or-incomplete-installation) separately.
 
 ## First sign-in
@@ -80,10 +82,22 @@ To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager
 1. Open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
 2. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser. Replace `user@manager-host` with your own SSH destination. If you chose another port during install, use that port throughout.
 
+### Choose the setup method your build actually offers
+
+Look at the sign-in page and the installer’s printed instructions. Current source detects the installed executable’s available account commands before choosing a setup method.
+
+| What the page or installer shows | Follow this path |
+| --- | --- |
+| **Access key** — the published v0.2.0 executable, including a fresh install | In a private terminal, locate the key file at the exact printed path and enter its contents in the console. No enrollment or owner-account command exists in this binary. |
+| **One-time enrollment code** — a build with `account-enrollment` | [Create your first owner](#create-your-first-owner). |
+| **Private setup key** — a build with the earlier owner setup flow | Follow the printed key/owner instructions, or use `account-setup` if that build provides it. |
+| **Username and password** — a build with an enrolled owner | Sign in with your existing account. |
+
+Do not run a command from a different build to bypass its sign-in. Never put an access key in a URL, command argument, chat or ticket.
+
 ### Create your first owner
 
-On a new installation, use the private terminal on the Manager host to issue
-a setup code (the installer prints the command):
+Only use this path when the installed build supports `account-enrollment` and the installer prints that command. On current-main user-service installations the command is shown below; use the actual executable and private state directory printed on the Manager host:
 
 ```sh
 ~/.soulsteads/bin/soulsteads-agent-manager account-enrollment ~/.soulsteads/manager
@@ -99,14 +113,9 @@ An enrolled owner cannot be replaced by issuing another code.
 
 ### Existing account or setup key
 
-If an older installation shows **Private setup key**, its existing setup
-flow remains available. If it shows **Access key**, sign in using the existing
-private key, or explicitly opt in to the one-time code flow using the local
-`account-enrollment` command above and reload the browser. The retained API
-key is not changed.
+If a build shows **Private setup key**, its earlier setup flow remains available. A build showing **Access key** can sign in using the existing private key. Only a build that provides the local `account-enrollment` command can explicitly opt in to the one-time code flow and reload the browser; v0.2.0 cannot do this. The retained API key is not changed.
 
-Or create the account first from a private local terminal, after setting up
-the service directory:
+On a build with `account-setup`, create the first account from a private local terminal after setting up the service directory. The example uses current-main user-service paths; use the actual paths printed for your installation:
 
 ```sh
 ~/.soulsteads/bin/soulsteads-agent-manager account-setup ~/.soulsteads/manager
@@ -119,7 +128,7 @@ a password manager. The owner record contains a salted Argon2id hash.
 
 ### What happens to sign-in sessions
 
-The browser keeps only an opaque session token in session storage for the
+For current builds that implement owner accounts and temporary browser sessions, the browser keeps only an opaque session token in session storage for the
 current Manager origin and tab. Refresh restores the session while it is
 valid. The eight-hour limit starts at sign-in and refresh does not extend
 it. Sign-out revokes the token, and restarting Manager invalidates existing
@@ -128,12 +137,7 @@ duplication or an opener can copy session storage, so use Sign out when
 leaving a shared browser. When session storage is disabled, the console
 works until refresh. Refresh still clears the separate Vault unlock.
 
-Older installations keep their access-key sign-in until you choose **Create
-an owner account**. Manager exchanges the key for the same type of temporary
-browser token and invalidates those key-based browser sessions when the
-account is created. The console does not store the API key, password or
-Vault credentials in browser storage. Trusted non-browser API access using
-the existing key is unchanged.
+On account-capable builds, an existing key-based sign-in remains available until you choose **Create an owner account**. Manager exchanges the key for the same type of temporary browser token and invalidates those key-based browser sessions when the account is created. The console does not store the API key, password or Vault credentials in browser storage. Trusted non-browser API access using the existing key is unchanged. The pinned v0.2.0 binary uses the access key without this owner-account or temporary-session exchange.
 Keep the key on the host, not in a URL, argument, chat, or ticket. On a remote
 server use a private SSH tunnel with the same loopback port on each end.
 Manager does not offer public exposure or self-registration.
@@ -144,16 +148,16 @@ The installer checks a stable process ID, the sign-in page and rejection of unau
 
 ### Where files live
 
-New user service installations use these locations:
+The **current-main installer** uses these locations for new user services, even if it downloads the published v0.2.0 executable:
 
 | Item | Location |
 | --- | --- |
 | Private state and configuration directory (0700) | `~/.soulsteads/manager` |
-| Access key and owner account file (0600) | `key`, `owner-account.json` inside that directory |
+| Access key and optional owner account file (0600) | `key`, `owner-account.json` inside that directory (owner file only when supported and created) |
 | Inventory and receipts | `node.toml`, `fleet.toml`, `activity.db` inside that directory |
 | Executable | `~/.soulsteads/bin/soulsteads-agent-manager` |
 
-The service runs independently of your checkout. For CLI use, add `~/.soulsteads/bin` to PATH. This is a new default; the installer does not migrate previous installations and leaves existing service definitions untouched.
+The service runs independently of your checkout. For CLI use, add `~/.soulsteads/bin` to PATH when the current-main installer prints that location. The installer bundled with v0.2.0 instead uses the release-era `~/.soulsteads-agent-manager` state directory, with its binary under `bin/`. Read the printed paths. The new default does not migrate previous installations, and existing service definitions remain untouched.
 
 ### Private HTTPS reverse proxy
 
