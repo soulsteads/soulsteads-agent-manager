@@ -203,19 +203,47 @@ def test_shared_bin_conflict():
         foreign.symlink_to(BINARY)
         assert invoke().returncode != 0 and foreign.is_symlink() and not state.exists()
         foreign.unlink()
-        # With an identical existing CLI, configure only the private user state.
-        foreign.write_bytes(BINARY.read_bytes())
+        # Identical bytes do not make a writable or aliased executable safe.
+        # Both source and destination metadata/content must survive refusal.
+        source_bytes = BINARY.read_bytes()
+        source_stat = BINARY.stat()
+        unit = (home / f'.config/systemd/user/{NAME}.service'
+                if host_platform.system() == 'Linux'
+                else home / 'Library/LaunchAgents/com.soulsteads.agent-manager.plist')
+        foreign.write_bytes(source_bytes)
+        for mode in (0o720, 0o702):
+            foreign.chmod(mode)
+            result = invoke()
+            assert result.returncode != 0 and 'Refusing unsafe executable' in result.stderr, result.stderr
+            assert foreign.stat().st_mode & 0o777 == mode
+            assert foreign.read_bytes() == source_bytes
+            assert not state.exists() and not unit.exists() and not (home / 'pid').exists()
         foreign.chmod(0o700)
+        alias = outside / 'manager-alias'
+        os.link(foreign, alias)
+        result = invoke()
+        assert result.returncode != 0 and 'Refusing unsafe executable' in result.stderr, result.stderr
+        assert foreign.stat().st_nlink == 2 and alias.stat().st_ino == foreign.stat().st_ino
+        assert foreign.read_bytes() == alias.read_bytes() == source_bytes
+        assert not state.exists() and not unit.exists() and not (home / 'pid').exists()
+        alias.unlink()
+        assert BINARY.read_bytes() == source_bytes
+        assert (BINARY.stat().st_mode, BINARY.stat().st_ino, BINARY.stat().st_nlink) == (
+            source_stat.st_mode, source_stat.st_ino, source_stat.st_nlink)
+        # With an identical safe CLI, configure only private user state.
+        # 0755 accommodates the published CLI-only installer.
+        foreign.chmod(0o755)
         identity = (foreign.stat().st_dev, foreign.stat().st_ino)
         try:
             result = invoke()
             assert result.returncode == 0, result.stderr
             assert identity == (foreign.stat().st_dev, foreign.stat().st_ino)
+            assert foreign.stat().st_mode & 0o777 == 0o755 and foreign.stat().st_nlink == 1
             assert state.is_dir() and not (state / 'bin').exists()
         finally:
             if (home / 'pid').exists():
                 os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
-        print('PASS: shared bin symlink/unsafe mode/conflict refusal; identical CLI reused')
+        print('PASS: shared bin symlink/conflict, identical writable/hard-linked CLI refusal; safe CLI reused')
 
 
 def test_startup_probe_failure(platform, failure):
