@@ -14,7 +14,15 @@ use std::{
 };
 
 const MAX_STATIC_BYTES: u64 = 1024 * 1024;
-const DIR_FLAGS: OFlags = OFlags::RDONLY
+// Linux O_PATH retains a directory identity and supports relative lookup
+// with search permission only: no need to list a shared 0711 ancestor.
+// Non-Linux uses the private fixture reader solely for unit qualification;
+// the real administrator-owned entry point below refuses those platforms.
+#[cfg(target_os = "linux")]
+const DIR_ACCESS: OFlags = OFlags::PATH;
+#[cfg(not(target_os = "linux"))]
+const DIR_ACCESS: OFlags = OFlags::RDONLY;
+const DIR_FLAGS: OFlags = DIR_ACCESS
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -30,6 +38,10 @@ pub(crate) struct AdminStaticRoot {
 
 impl AdminStaticRoot {
     pub(crate) fn open(path: &Path) -> Result<Self> {
+        ensure!(
+            cfg!(target_os = "linux"),
+            "administrator-owned static policy is currently supported only on Linux"
+        );
         ensure!(
             crate::policy_edit::owner_uid() != 0,
             "administrative policy must be read by a non-root service account"
@@ -164,8 +176,18 @@ impl AdminStaticPolicy<'_> {
 }
 
 fn open_dir(parent: &OwnedFd, name: &OsStr) -> Result<OwnedFd> {
-    openat(parent, name, DIR_FLAGS, Mode::empty())
-        .context("administrative directory inaccessible or aliased")
+    let directory = openat(parent, name, DIR_FLAGS, Mode::empty())
+        .context("administrative directory inaccessible or aliased")?;
+    // O_PATH can open a directory even if that directory itself is not
+    // searchable. Resolve "." relative to it to require actual kernel search
+    // permission without adding directory-list access. Keep the same identity.
+    let searched = openat(&directory, ".", DIR_FLAGS, Mode::empty())
+        .context("administrative directory is not searchable")?;
+    ensure!(
+        same_directory(&fstat(&directory)?, &fstat(&searched)?),
+        "administrative directory changed during admission"
+    );
+    Ok(directory)
 }
 
 fn open_root(path: &Path, administrator: u32) -> Result<OwnedFd> {
@@ -367,13 +389,50 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn search_only_ancestor_does_not_require_directory_listing() -> Result<()> {
+        let (fixture, root) = fixture()?;
+        file(&root.join("policy.toml"), POLICY, 0o640)?;
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o100))?;
+        let result = (|| -> Result<()> {
+            if crate::policy_edit::owner_uid() != 0 {
+                assert!(fs::read_dir(fixture.path()).is_err());
+            }
+            let admitted = synthetic(&root)?;
+            assert_eq!(
+                admitted
+                    .read(Path::new("policy.toml"), 64)?
+                    .text()
+                    .as_bytes(),
+                POLICY
+            );
+            if crate::policy_edit::owner_uid() != 0 {
+                fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o600))?;
+                assert!(synthetic(&root).is_err());
+                assert!(admitted.read(Path::new("policy.toml"), 64).is_err());
+            }
+            Ok(())
+        })();
+        // Restore only the synthetic fixture so TempDir can perform cleanup.
+        fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o700))?;
+        result
+    }
+
     #[test]
     #[ignore = "requires disposable administrator-owned fixture assembled by hosted Linux CI"]
     fn real_root_owned_policy_is_read_only_for_service_account() -> Result<()> {
         let root = PathBuf::from(
             std::env::var_os("MANAGER_ADMIN_POLICY_FIXTURE").context("fixture required")?,
         );
+        let shared = root.parent().context("shared fixture ancestor required")?;
+        assert!(
+            fs::read_dir(shared).is_err(),
+            "shared ancestor unexpectedly listable"
+        );
         let admitted = AdminStaticRoot::open(&root)?;
+        assert!(AdminStaticRoot::open(&shared.join("blocked")).is_err());
+        assert!(AdminStaticRoot::open(&shared.join("blocked/manager")).is_err());
         let policy = admitted.read(Path::new("policy.toml"), 64)?;
         assert_eq!(policy.text().as_bytes(), POLICY);
         policy.recheck()?;
