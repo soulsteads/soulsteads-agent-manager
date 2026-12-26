@@ -108,6 +108,97 @@ impl AdminStaticRoot {
         Ok(retained)
     }
 
+    /// Refuse unsupported static policies, even unreadable files or dangling
+    /// aliases. Only an absent leaf in the admitted root counts as absent.
+    fn require_absent(&self, relative: &Path) -> Result<()> {
+        let (parent, name) = self.open_parent(relative)?;
+        match statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => anyhow::bail!("unsupported administrative policy is present"),
+        }
+    }
+
+    /// Qualify local static inventory only. Return counts rather than a Fleet
+    /// or node path that a caller could hand to the existing transport. The
+    /// service account must already have a separate physical private state
+    /// root; neither tree is changed or provisioned by this admission.
+    pub(crate) fn check_offline_inventory(
+        &self,
+        state: &Path,
+        port: u16,
+    ) -> Result<(usize, usize, usize)> {
+        use std::os::unix::fs::MetadataExt;
+
+        let check_state = || -> Result<(u64, u64, u32, u32)> {
+            ensure!(
+                state.is_absolute()
+                    && state.canonicalize()?.as_os_str() == state.as_os_str()
+                    && !state.starts_with(&self.path)
+                    && !self.path.starts_with(state),
+                "administrative configuration and private state must use separate physical roots"
+            );
+            crate::owner::private_root(state)?;
+            let meta = state.symlink_metadata()?;
+            ensure!(
+                crate::enrollment::read(state)?.is_empty(),
+                "administrative offline inventory does not admit saved SSH enrollments"
+            );
+            Ok((meta.dev(), meta.ino(), meta.uid(), meta.mode()))
+        };
+        let state_identity = check_state()?;
+        let check_unsupported = || -> Result<()> {
+            self.require_absent(Path::new("ssh_config"))?;
+            self.require_absent(Path::new("vault-providers.toml"))?;
+            Ok(())
+        };
+        check_unsupported()?;
+        let static_fleet = self.read(Path::new("fleet.toml"), MAX_STATIC_BYTES)?;
+        let fleet = crate::transport::Fleet::offline_admin_inventory(static_fleet.text())?;
+        ensure!(port != 0, "invalid console port");
+        let console = url::Url::parse(&format!("http://127.0.0.1:{port}"))?;
+        for app in &fleet.app {
+            ensure!(
+                app.endpoint()?.origin() != console.origin(),
+                "app needs a separate origin"
+            );
+        }
+        let mut held = Vec::new();
+        let mut resources = 0;
+        for (id, absolute) in &fleet.local {
+            let relative = absolute
+                .strip_prefix(&self.path)
+                .context("local policy must be within administrative configuration")?;
+            ensure!(
+                self.path.join(relative).as_os_str() == absolute.as_os_str(),
+                "local policy must have a normal physical path"
+            );
+            let policy = self.read(relative, MAX_STATIC_BYTES)?;
+            let ids = crate::node::offline_admin_inventory_ids(policy.text(), id)?;
+            for app in fleet.app.iter().filter(|app| app.node == *id) {
+                ensure!(
+                    ids.contains(&app.resource),
+                    "unknown resource for local app"
+                );
+            }
+            resources += ids.len();
+            held.push(policy);
+        }
+        // Recheck all retained source revisions after parsing and binding
+        // validation. No retained bytes, pathname, policy writer or dispatch
+        // capability leaves this offline-only function.
+        for policy in held {
+            policy.recheck()?;
+        }
+        static_fleet.recheck()?;
+        check_unsupported()?;
+        ensure!(
+            state_identity == check_state()?,
+            "private state root changed"
+        );
+        Ok((fleet.local.len(), resources, fleet.app.len()))
+    }
+
     fn open_parent(&self, relative: &Path) -> Result<(OwnedFd, OsString)> {
         let lexical: PathBuf = relative.components().collect();
         ensure!(
@@ -417,6 +508,136 @@ mod tests {
         // Restore only the synthetic fixture so TempDir can perform cleanup.
         fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o700))?;
         result
+    }
+
+    fn fleet_text(node: &Path) -> String {
+        format!(
+            "[[machine]]\nid='local'\nlocal='{}'\n[[app]]\nnode='local'\nresource='board'\nname='Workboard'\nurl='http://127.0.0.1:8123/'\n",
+            node.display()
+        )
+    }
+
+    const LOCAL_NODE: &[u8] =
+        b"id='local'\n[[resource]]\nid='board'\nkind='workboard'\nport=8123\n";
+
+    #[test]
+    fn offline_inventory_admits_only_static_local_scope_without_state_writes() -> Result<()> {
+        let (fixture, root) = fixture()?;
+        let state = fixture.path().join("state");
+        fs::DirBuilder::new().mode(0o700).create(&state)?;
+        let local = root.join("node.toml");
+        let fleet = fleet_text(&local);
+        file(&local, LOCAL_NODE, 0o640)?;
+        file(&root.join("fleet.toml"), fleet.as_bytes(), 0o640)?;
+        let admitted = synthetic(&root)?;
+
+        assert_eq!(admitted.check_offline_inventory(&state, 7810)?, (1, 1, 1));
+        assert!(admitted.check_offline_inventory(&state, 8123).is_err());
+        assert!(admitted.check_offline_inventory(&root, 7810).is_err());
+        assert!(
+            admitted
+                .check_offline_inventory(&fixture.path().join("missing"), 7810)
+                .is_err()
+        );
+        let alias = fixture.path().join("state-alias");
+        std::os::unix::fs::symlink(&state, &alias)?;
+        assert!(admitted.check_offline_inventory(&alias, 7810).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o750))?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+
+        // Unsupported files, even a broken alias or an empty provider policy,
+        // cannot turn into an implicit fallback or a live transport.
+        for name in ["ssh_config", "vault-providers.toml"] {
+            file(&root.join(name), b"", 0o640)?;
+            assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+            fs::remove_file(root.join(name))?;
+            std::os::unix::fs::symlink("nonexistent", root.join(name))?;
+            assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+            fs::remove_file(root.join(name))?;
+        }
+        let enrolled = state.join("enrolled-machines.json");
+        file(&enrolled, br#"[{"id":"remote","target":{"host":"fixture.invalid","port":22,"user":"fixture","host_key":"synthetic"}}]"#, 0o600)?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        fs::remove_file(&enrolled)?;
+
+        file(&state.join("node.toml"), LOCAL_NODE, 0o600)?;
+        file(
+            &root.join("fleet.toml"),
+            fleet_text(&state.join("node.toml")).as_bytes(),
+            0o640,
+        )?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        file(
+            &root.join("fleet.toml"),
+            b"[[machine]]\nid='remote'\nssh='fixture'\n",
+            0o640,
+        )?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        file(
+            &root.join("fleet.toml"),
+            fleet
+                .replace("resource='board'", "resource='unknown'")
+                .as_bytes(),
+            0o640,
+        )?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        file(&root.join("fleet.toml"), fleet.as_bytes(), 0o640)?;
+        let mut effect = LOCAL_NODE.to_vec();
+        effect.extend_from_slice(b"unit='workboard.service'\ncontrol=true\n");
+        file(&local, &effect, 0o640)?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        fs::remove_file(&local)?;
+        std::os::unix::fs::symlink(state.join("node.toml"), &local)?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        fs::remove_file(&local)?;
+        assert!(admitted.check_offline_inventory(&state, 7810).is_err());
+        file(&local, LOCAL_NODE, 0o640)?;
+        assert_eq!(admitted.check_offline_inventory(&state, 7810)?, (1, 1, 1));
+
+        assert_eq!(fs::read(&local)?, LOCAL_NODE);
+        assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, fleet);
+        assert_eq!(fs::read(state.join("node.toml"))?, LOCAL_NODE);
+        assert_eq!(fs::read_dir(state)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires disposable administrator-owned offline inventory assembled by hosted Linux CI"]
+    fn real_root_owned_offline_inventory() -> Result<()> {
+        let root = PathBuf::from(
+            std::env::var_os("MANAGER_ADMIN_OFFLINE_FIXTURE").context("fixture required")?,
+        );
+        let state = root.join("state");
+        let positive = root.join("local");
+        let admitted = AdminStaticRoot::open(&positive)?;
+        assert!(fs::read_dir(&root).is_err());
+        assert_eq!(admitted.check_offline_inventory(&state, 7810)?, (1, 1, 1));
+        assert!(admitted.check_offline_inventory(&positive, 7810).is_err());
+        assert!(admitted.check_offline_inventory(&state, 8123).is_err());
+        for negative in ["provider", "ssh", "control", "alias", "wrong-root"] {
+            let admin = AdminStaticRoot::open(&root.join(negative))?;
+            assert!(
+                admin.check_offline_inventory(&state, 7810).is_err(),
+                "admitted {negative}"
+            );
+        }
+        assert!(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(positive.join("fleet.toml"))
+                .is_err()
+        );
+        assert!(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(positive.join("node.toml"))
+                .is_err()
+        );
+        assert_eq!(fs::read(positive.join("node.toml"))?, LOCAL_NODE);
+        assert_eq!(fs::read_dir(&state)?.count(), 1);
+        assert_eq!(fs::read(state.join("node.toml"))?, LOCAL_NODE);
+        Ok(())
     }
 
     #[test]

@@ -172,6 +172,12 @@ pub(crate) fn valid_public_key(key: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
+/// Static metadata only; intentionally excludes transport-capable machines.
+pub(crate) struct OfflineAdminInventory {
+    pub local: Vec<(String, PathBuf)>,
+    pub app: Vec<Integration>,
+}
+
 impl Fleet {
     pub fn load(paths: &ManagerPaths) -> Result<Self> {
         let file = read_regular_file(&paths.config().join("fleet.toml"), "fleet.toml")?;
@@ -182,6 +188,41 @@ impl Fleet {
         }
         fleet.validate()?;
         Ok(fleet)
+    }
+
+    /// Parse the admitted static inventory, without importing service-owned
+    /// SSH registrations or returning a transport-capable system configuration.
+    pub(crate) fn offline_admin_inventory(text: &str) -> Result<OfflineAdminInventory> {
+        let fleet: Self =
+            toml::from_str(text).map_err(|_| anyhow::anyhow!("invalid fleet.toml"))?;
+        fleet.validate()?;
+        ensure!(
+            fleet.machine.iter().all(|machine| machine.local.is_some()
+                && machine.ssh.is_none()
+                && machine.vault_ssh.is_none()),
+            "administrative offline inventory does not admit SSH"
+        );
+        ensure!(
+            fleet
+                .app
+                .iter()
+                .all(|app| app.router_dashboard_key.is_none()
+                    && app.router_dashboard_socket.is_none()),
+            "administrative offline inventory does not admit Vault launch"
+        );
+        Ok(OfflineAdminInventory {
+            local: fleet
+                .machine
+                .into_iter()
+                .map(|machine| {
+                    let local = machine
+                        .local
+                        .ok_or_else(|| anyhow::anyhow!("local policy required"))?;
+                    Ok((machine.id, local))
+                })
+                .collect::<Result<_>>()?,
+            app: fleet.app,
+        })
     }
 
     pub(crate) fn add_enrollment(&mut self, entry: &crate::enrollment::Enrollment) -> Result<()> {

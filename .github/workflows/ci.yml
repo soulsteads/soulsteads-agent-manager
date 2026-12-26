@@ -78,6 +78,47 @@ jobs:
           MANAGER_ADMIN_POLICY_FIXTURE="$product" cargo test --locked --bin soulsteads-agent-manager admin_static::tests::real_root_owned_policy_is_read_only_for_service_account -- --ignored --exact | tee "$log"
           grep -Fx 'test admin_static::tests::real_root_owned_policy_is_read_only_for_service_account ... ok' "$log"
           test "$before" = "$(sha256sum "$product/policy.toml" "$product/nested/policy.toml")"
+      - name: Qualify offline administrator inventory as the unprivileged runner
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          fixture=$(sudo mktemp -d /var/lib/manager-admin-inventory-qa.XXXXXXXX)
+          log=$(mktemp "$RUNNER_TEMP/manager-admin-inventory.XXXXXXXX")
+          trap 'sudo rm -rf -- "$fixture"; rm -f -- "$log"' EXIT
+          group=$(id -g)
+          sudo chown "0:$group" "$fixture"
+          sudo chmod 0711 "$fixture"
+          node="id='local'
+          [[resource]]
+          id='board'
+          kind='workboard'
+          port=8123"
+          state="$fixture/state"
+          sudo install -d -o "$(id -u)" -g "$group" -m 0700 "$state"
+          printf '%s\n' "$node" >"$state/node.toml"
+          chmod 0600 "$state/node.toml"
+          for name in local provider ssh control alias wrong-root; do
+            cfg="$fixture/$name"
+            sudo install -d -o 0 -g "$group" -m 0750 "$cfg"
+            printf '%s\n' "$node" | sudo tee "$cfg/node.toml" >/dev/null
+            printf "[[machine]]\nid='local'\nlocal='%s'\n[[app]]\nnode='local'\nresource='board'\nname='Workboard'\nurl='http://127.0.0.1:8123/'\n" "$cfg/node.toml" | sudo tee "$cfg/fleet.toml" >/dev/null
+            sudo chown "0:$group" "$cfg/node.toml" "$cfg/fleet.toml"
+            sudo chmod 0640 "$cfg/node.toml" "$cfg/fleet.toml"
+          done
+          printf 'provider = []\n' | sudo tee "$fixture/provider/vault-providers.toml" >/dev/null
+          sudo chown "0:$group" "$fixture/provider/vault-providers.toml"
+          sudo chmod 0640 "$fixture/provider/vault-providers.toml"
+          printf "[[machine]]\nid='remote'\nssh='fixture'\n" | sudo tee "$fixture/ssh/fleet.toml" >/dev/null
+          printf "unit='workboard.service'\ncontrol=true\n" | sudo tee -a "$fixture/control/node.toml" >/dev/null
+          sudo rm -- "$fixture/alias/node.toml"
+          sudo ln -s "$fixture/local/node.toml" "$fixture/alias/node.toml"
+          printf "[[machine]]\nid='local'\nlocal='%s'\n" "$state/node.toml" | sudo tee "$fixture/wrong-root/fleet.toml" >/dev/null
+          before=$(sha256sum "$fixture/local/fleet.toml" "$fixture/local/node.toml" "$state/node.toml")
+          MANAGER_ADMIN_OFFLINE_FIXTURE="$fixture" cargo test --locked --bin soulsteads-agent-manager admin_static::tests::real_root_owned_offline_inventory -- --ignored --exact | tee "$log"
+          grep -Fx 'test admin_static::tests::real_root_owned_offline_inventory ... ok' "$log"
+          test "$before" = "$(sha256sum "$fixture/local/fleet.toml" "$fixture/local/node.toml" "$state/node.toml")"
       - run: cargo build --locked
       - run: python3 tests/fleet.py
       - run: python3 tests/owner_cli.py
