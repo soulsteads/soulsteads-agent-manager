@@ -87,7 +87,7 @@ brew install soulsteads/manager/soulsteads-agent-manager
 
 To set up the persistent user service, use the first Bash command above or [start the Homebrew-installed service](docs/service.md#homebrew-macos-and-linux). [All guides](docs/guide.md).
 
-*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Your existing agent runtimes and services remain separate.*
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). [See the full product lineup](https://github.com/soulsteads/soulsteads#what-you-can-do). Your existing agent runtimes and services remain separate.*
 
 ## Guides
 
