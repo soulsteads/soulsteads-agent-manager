@@ -71,7 +71,8 @@ pub(crate) fn read(root: &Path) -> Result<Vec<Enrollment>> {
 }
 
 #[cfg(feature = "vault")]
-pub(crate) fn save(root: &Path, entry: Enrollment) -> Result<bool> {
+pub(crate) fn save(paths: &crate::paths::ManagerPaths, entry: Enrollment) -> Result<bool> {
+    let root = paths.state();
     // Separate from hand-edited fleet.toml. Hold one file lock across the read,
     // duplicate check, and replacement, including concurrent Manager instances.
     let lock = OpenOptions::new()
@@ -84,7 +85,7 @@ pub(crate) fn save(root: &Path, entry: Enrollment) -> Result<bool> {
         .open(root.join(".machine-enrollment.lock"))?;
     require_private_file(&lock)?;
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
-    let mut fleet = crate::transport::Fleet::load(root)?;
+    let mut fleet = crate::transport::Fleet::load(paths)?;
     if fleet.add_enrollment(&entry).is_err() {
         return Ok(false);
     }
@@ -101,7 +102,7 @@ pub(crate) fn save(root: &Path, entry: Enrollment) -> Result<bool> {
 #[cfg(all(test, feature = "vault"))]
 mod tests {
     use super::*;
-    use crate::transport::Fleet;
+    use crate::{paths::ManagerPaths, transport::Fleet};
     use std::fs;
     const HOST_KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -127,11 +128,20 @@ mod tests {
         let root = dir.path();
         let source = "[[machine]]\nid = \"local\"\nlocal = \"/private/node.toml\"\n";
         fs::write(root.join("fleet.toml"), source)?;
-        assert!(save(root, entry("lab", "Lab.Example.com"))?);
-        assert!(!save(root, entry("other", "lab.example.com"))?);
-        assert!(!save(root, entry("lab", "other.example.com"))?);
+        assert!(save(
+            &ManagerPaths::user(root),
+            entry("lab", "Lab.Example.com")
+        )?);
+        assert!(!save(
+            &ManagerPaths::user(root),
+            entry("other", "lab.example.com")
+        )?);
+        assert!(!save(
+            &ManagerPaths::user(root),
+            entry("lab", "other.example.com")
+        )?);
         assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
-        let fleet = Fleet::load(root)?;
+        let fleet = Fleet::load(&ManagerPaths::user(root))?;
         let lab = &fleet.machine[1];
         assert_eq!(lab.hostname.as_deref(), Some("lab.example.com"));
         assert_eq!(lab.vault_ssh.as_ref().unwrap().host_key, HOST_KEY);
@@ -153,17 +163,23 @@ mod tests {
             ));
         }
         fs::write(root.join("fleet.toml"), &source)?;
-        let fleet = Fleet::load(root)?;
+        let fleet = Fleet::load(&ManagerPaths::user(root))?;
         let targets = &fleet.machine;
         let dns = targets[0].vault_ssh.as_ref().unwrap();
         let ipv6 = targets[1].vault_ssh.as_ref().unwrap();
-        assert!(!save(root, entry("dup-dns", "lab.example.com"))?);
-        assert!(!save(root, entry("dup-v6", "2001:db8::1"))?);
+        assert!(!save(
+            &ManagerPaths::user(root),
+            entry("dup-dns", "lab.example.com")
+        )?);
+        assert!(!save(
+            &ManagerPaths::user(root),
+            entry("dup-v6", "2001:db8::1")
+        )?);
         assert!(!root.join(FILE).exists());
         let mut different_port = entry("other-port", "lab.example.com");
         different_port.target.port = 2222;
-        assert!(save(root, different_port)?);
-        let updated = Fleet::load(root)?;
+        assert!(save(&ManagerPaths::user(root), different_port)?);
+        let updated = Fleet::load(&ManagerPaths::user(root))?;
         let updated_dns = updated.machine[0].vault_ssh.as_ref().unwrap();
         let updated_ipv6 = updated.machine[1].vault_ssh.as_ref().unwrap();
         assert_eq!(updated_dns.host, "Lab.Example.com");
@@ -171,6 +187,42 @@ mod tests {
         assert_eq!(updated_dns.digest("dns"), dns.digest("dns"));
         assert_eq!(updated_ipv6.digest("v6"), ipv6.digest("v6"));
         assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn split_roots_reload_config_and_persist_only_private_state() -> Result<()> {
+        let (_dir, paths) = crate::paths::split_fixture()?;
+        let config = paths.config();
+        let state = paths.state();
+        let source = "[[machine]]\nid = \"local\"\nlocal = \"/private/node.toml\"\n";
+        fs::write(config.join("fleet.toml"), source)?;
+        fs::write(state.join("fleet.toml"), "wrong root")?;
+        fs::write(config.join(FILE), "not enrollment state")?;
+        assert!(save(&paths, entry("lab", "Lab.Example.com"))?);
+        assert!(!save(&paths, entry("other", "lab.example.com"))?);
+        assert!(!save(&paths, entry("lab", "other.example.com"))?);
+        assert!(state.join(".machine-enrollment.lock").is_file());
+        assert!(!config.join(".machine-enrollment.lock").exists());
+        assert_eq!(
+            fs::read_to_string(config.join(FILE))?,
+            "not enrollment state"
+        );
+        let enrolled = Fleet::load(&paths)?;
+        assert_eq!(enrolled.machine[1].id, "lab");
+        let before = fs::read(state.join(FILE))?;
+        fs::write(
+            config.join("fleet.toml"),
+            format!("{source}[[machine]]\nid=\"lab\"\nlocal=\"/private/second.toml\"\n"),
+        )?;
+        assert!(save(&paths, entry("other", "other.example.com")).is_err());
+        assert_eq!(fs::read(state.join(FILE))?, before);
+        fs::write(config.join("fleet.toml"), source)?;
+        assert_eq!(Fleet::load(&paths)?.machine.len(), 2);
+        assert_eq!(fs::read_to_string(state.join("fleet.toml"))?, "wrong root");
+        fs::remove_file(config.join("fleet.toml"))?;
+        assert!(Fleet::load(&paths).is_err());
+        assert_eq!(fs::read(state.join(FILE))?, before);
         Ok(())
     }
 
@@ -215,12 +267,15 @@ host_key = "{pin}"
 "#
         );
         fs::write(root.join("fleet.toml"), &source)?;
-        let fleet = Fleet::load(root)?;
+        let fleet = Fleet::load(&ManagerPaths::user(root))?;
         let target = fleet.machine[0].vault_ssh.as_ref().unwrap();
         assert_eq!(target.host_key, pin);
         assert!(target.parsed_host_fingerprint().is_none());
         assert!(target.host_fingerprint().is_some());
-        assert!(save(root, entry("lab", "lab.example.com"))?);
+        assert!(save(
+            &ManagerPaths::user(root),
+            entry("lab", "lab.example.com")
+        )?);
         assert_eq!(fs::read_to_string(root.join("fleet.toml"))?, source);
         Ok(())
     }

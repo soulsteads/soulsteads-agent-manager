@@ -70,7 +70,7 @@ async fn inventory(
                             "local"
                         },
                         vault_ssh: machine.vault_ssh.is_some(),
-                        report: machine.containers(&app.root, app.access(session)).await,
+                        report: machine.containers(&app.paths, app.access(session)).await,
                     },
                 )
             });
@@ -136,7 +136,7 @@ async fn act(
         let ticket = intent.ticket;
         let result = app.fleet.machine[index]
             .act_container(
-                &app.root,
+                &app.paths,
                 app.access(session),
                 intent.id,
                 intent.revision,

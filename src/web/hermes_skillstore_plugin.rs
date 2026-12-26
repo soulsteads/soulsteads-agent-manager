@@ -138,7 +138,7 @@ async fn run(
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     machine
-        .hermes_skillstore_plugin(&app.root, app.access(session), profile, op)
+        .hermes_skillstore_plugin(&app.paths, app.access(session), profile, op)
         .await
         .map(Json)
         .map_err(node_error)

@@ -222,7 +222,7 @@ fn failure_status(failure: Failure) -> Code {
 
 fn route(app: &Manager, index: usize, session: VaultSession) -> Result<BackupRoute, Code> {
     app.fleet.machine[index]
-        .backup_route(&app.root, app.access(session))
+        .backup_route(&app.paths, app.access(session))
         .map_err(node_error)
 }
 
@@ -240,7 +240,7 @@ async fn destinations(
     let route = route(&app, index, session)?;
     match app.fleet.machine[index]
         .backup_call(
-            &app.root,
+            &app.paths,
             app.access(session),
             &route,
             Call::Destinations { profile },
@@ -291,7 +291,7 @@ async fn previews(
 ) -> Result<(Revision, Vec<PreviewItem>), Code> {
     match app.fleet.machine[index]
         .backup_call(
-            &app.root,
+            &app.paths,
             app.access(session),
             route,
             Call::Preview { target },
@@ -398,7 +398,7 @@ async fn check_claim(
         selection,
     };
     match app.fleet.machine[index]
-        .backup_call(&app.root, app.access(session), &route, operation)
+        .backup_call(&app.paths, app.access(session), &route, operation)
         .await
         .map_err(node_error)?
     {
@@ -569,7 +569,7 @@ async fn submit(
         revision: review.revision.clone(),
     };
     match app.fleet.machine[index]
-        .backup_call(&app.root, app.access(session), &current, authorize)
+        .backup_call(&app.paths, app.access(session), &current, authorize)
         .await
         .map_err(|error| BeforeAdmission(node_error(error)))?
     {
@@ -630,7 +630,7 @@ async fn submit(
             selection: selected,
         };
         let result = app.fleet.machine[index]
-            .backup_call(&app.root, app.access(session), &current, operation)
+            .backup_call(&app.paths, app.access(session), &current, operation)
             .await;
         let outcome = match result {
             Ok(Response::Results { items, .. }) => BackupAttemptResult::Known(items),

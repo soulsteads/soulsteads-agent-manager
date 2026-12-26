@@ -1,4 +1,6 @@
-use super::{Machine, Request, SshRefusal, SshTarget, exchange_child, spawn_exchange, valid};
+use super::{
+    Machine, ManagerPaths, Request, SshRefusal, SshTarget, exchange_child, spawn_exchange, valid,
+};
 use crate::{
     policy_edit::{OwnerFile, owner_uid},
     skillstore_backup::{Call, Reply, Response, framed_hash},
@@ -37,7 +39,7 @@ impl std::fmt::Display for NotDispatched {
 impl std::error::Error for NotDispatched {}
 
 impl Machine {
-    pub(crate) fn backup_route(&self, root: &Path, access: Access<'_>) -> Result<Route> {
+    pub(crate) fn backup_route(&self, paths: &ManagerPaths, access: Access<'_>) -> Result<Route> {
         if let Some(file) = &self.local {
             let parent = OwnerFile::new(file)?.parent_revision()?;
             let path = file.to_str().context("invalid local policy path")?;
@@ -58,7 +60,7 @@ impl Machine {
             });
         }
         let alias = self.ssh.as_deref().context("missing SSH alias")?;
-        let plain = PlainSsh::from_owner_config(root, alias)?;
+        let plain = PlainSsh::from_owner_config(paths.config(), alias)?;
         let target = &plain.target;
         let revision = framed_hash(
             "manager-skillstore-ssh-v1",
@@ -83,12 +85,12 @@ impl Machine {
 
     pub(crate) async fn backup_call(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         route: &Route,
         call: Call,
     ) -> Result<Response> {
-        let current = self.backup_route(root, access).map_err(|error| {
+        let current = self.backup_route(paths, access).map_err(|error| {
             if error.is::<SshRefusal>() {
                 error
             } else {
@@ -101,12 +103,19 @@ impl Machine {
             request: call.clone(),
         };
         let bytes = if let Some(plain) = current.plain {
-            plain.exchange(root, &self.id, req).await?
+            plain.exchange(paths.state(), &self.id, req).await?
         } else {
             #[cfg(feature = "vault")]
             if let Some(target) = &self.vault_ssh {
-                let bytes =
-                    crate::vault::ssh_exchange(root, access, &self.id, target, req, BUDGET).await?;
+                let bytes = crate::vault::ssh_exchange(
+                    paths.state(),
+                    access,
+                    &self.id,
+                    target,
+                    req,
+                    BUDGET,
+                )
+                .await?;
                 return self.check_backup_reply(&bytes, &call);
             }
             let file = self.local.as_ref().ok_or(NotDispatched)?;
@@ -356,6 +365,51 @@ fn exact_pin(hosts: &str, host: &str, port: u16) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_route_reads_config_not_state_without_dispatch() -> Result<()> {
+        let (_dir, paths) = crate::paths::split_fixture()?;
+        let config = paths.config();
+        let state = paths.state();
+        let identity = state.join("identity");
+        let known = config.join("known_hosts");
+        crate::paths::private_fixture_file(&identity, b"synthetic fixture identity")?;
+        crate::paths::private_fixture_file(
+            &known,
+            b"127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+        )?;
+        let ssh = format!(
+            "Host alpha\n HostName 127.0.0.1\n User fixture\n IdentityFile {}\n UserKnownHostsFile {}\n",
+            identity.display(),
+            known.display()
+        );
+        crate::paths::private_fixture_file(&config.join("ssh_config"), ssh.as_bytes())?;
+        std::fs::write(state.join("ssh_config"), "not config")?;
+        let machine = Machine {
+            id: "alpha".into(),
+            hostname: None,
+            local: None,
+            ssh: Some("alpha".into()),
+            group: String::new(),
+            vault_ssh: None,
+        };
+        let vault = crate::vault::Vault::configured(&paths)?;
+        let route = machine.backup_route(&paths, Access::new(&vault, None))?;
+        assert_eq!(route.plain.unwrap().identity, identity);
+        assert_eq!(
+            std::fs::read_to_string(state.join("ssh_config"))?,
+            "not config"
+        );
+        std::fs::remove_file(config.join("ssh_config"))?;
+        std::fs::remove_file(state.join("ssh_config"))?;
+        crate::paths::private_fixture_file(&state.join("ssh_config"), ssh.as_bytes())?;
+        assert!(
+            machine
+                .backup_route(&paths, Access::new(&vault, None))
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn only_static_exact_host_can_be_used_for_backup() {

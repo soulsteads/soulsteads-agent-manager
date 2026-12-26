@@ -8,6 +8,7 @@ mod journal;
 mod messaging_artifact;
 mod node;
 mod owner;
+mod paths;
 mod policy_edit;
 mod recovery;
 mod skillstore_backup;

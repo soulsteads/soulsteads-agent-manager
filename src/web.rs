@@ -10,6 +10,7 @@ use crate::{
         workboard_install::{Operation as WorkboardOperation, Outcome as WorkboardOutcome},
     },
     owner,
+    paths::ManagerPaths,
     skillstore_install::{
         Operation as InstallOperation, Outcome as InstallOutcome, Reply as InstallReply,
     },
@@ -32,7 +33,7 @@ use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet};
 use url::{Position, Url};
 
 struct Manager {
-    root: PathBuf,
+    paths: ManagerPaths,
     fleet: Fleet,
     host: String,
     origin: String,
@@ -110,7 +111,7 @@ struct NativeConfirmation {
 
 fn native_owner(app: &App, headers: &axum::http::HeaderMap) -> Result<String, Code> {
     let token = owner_token(headers).ok_or(Code::UNAUTHORIZED)?;
-    let setup = owner::setup(&app.root).map_err(storage_error)?;
+    let setup = owner::setup(app.paths.state()).map_err(storage_error)?;
     if !session_active(app, token, setup) {
         return Err(Code::UNAUTHORIZED);
     }
@@ -198,7 +199,7 @@ async fn native_install_preview_inner(
         NativeTarget::WorkboardSsh(machine) => {
             let _permit = permit;
             let result = machine
-                .workboard_install(&app.root, app.access(session), WorkboardOperation::Preview)
+                .workboard_install(&app.paths, app.access(session), WorkboardOperation::Preview)
                 .await
                 .map_err(node_error)?;
             let WorkboardOutcome::Ready {
@@ -370,7 +371,7 @@ async fn native_install_confirm_inner(
     let expires = pending.expires;
     let verify_owner = move |app: &App| -> Result<()> {
         ensure!(
-            owner::setup(&app.root).is_ok_and(|mode| session_active(app, &token, mode)),
+            owner::setup(app.paths.state()).is_ok_and(|mode| session_active(app, &token, mode)),
             "owner session ended"
         );
         ensure!(
@@ -420,7 +421,7 @@ async fn native_install_confirm_inner(
                 if matches!(
                     machine
                         .workboard_install(
-                            &app.root,
+                            &app.paths,
                             app.access(session),
                             WorkboardOperation::Confirm {
                                 revision: revision.clone()
@@ -437,7 +438,7 @@ async fn native_install_confirm_inner(
                     && matches!(
                         machine
                             .workboard_install(
-                                &app.root,
+                                &app.paths,
                                 app.access(session),
                                 WorkboardOperation::Reconcile { revision }
                             )
@@ -502,7 +503,7 @@ async fn native_install_status_inner(
         NativeTarget::WorkboardSsh(machine) => {
             let _permit = permit;
             match machine
-                .workboard_install(&app.root, app.access(session), WorkboardOperation::Status)
+                .workboard_install(&app.paths, app.access(session), WorkboardOperation::Status)
                 .await
                 .map_err(node_error)?
             {
@@ -578,7 +579,7 @@ async fn read_install(
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     machine
-        .skillstore_install(&app.root, app.access(session), request)
+        .skillstore_install(&app.paths, app.access(session), request)
         .await
         .map(Json)
         .map_err(node_error)
@@ -605,7 +606,7 @@ async fn install_confirm(
         .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     let preview = app.fleet.machine[index]
-        .skillstore_install(&app.root, app.access(session), InstallOperation::Preview)
+        .skillstore_install(&app.paths, app.access(session), InstallOperation::Preview)
         .await
         .map_err(node_error)?;
     if preview.outcome != InstallOutcome::Ready
@@ -630,7 +631,7 @@ async fn install_confirm(
         let _permit = permit;
         let result = app.fleet.machine[index]
             .skillstore_install(
-                &app.root,
+                &app.paths,
                 app.access(session),
                 InstallOperation::Confirm {
                     revision: i.revision,
@@ -669,7 +670,7 @@ async fn owner_status(
     State(app): State<App>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<Value>, Code> {
-    let setup = owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    let setup = owner::setup(app.paths.state()).map_err(|_| Code::SERVICE_UNAVAILABLE)?;
     let mut result = json!({"mode": setup});
     if let Some(token) = owner_token(&headers) {
         result["session_active"] = json!(session_active(&app, token, setup));
@@ -711,7 +712,7 @@ async fn owner_setup(
         .unwrap_or_default()
         .to_owned();
     let slot = owner_auth_slot(&app, false)?;
-    let root = app.root.clone();
+    let root = app.paths.state().to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
         let _keep_slot = slot;
         owner::setup_browser_account(&root, &credentials, legacy_key_valid, &proof)
@@ -739,7 +740,7 @@ async fn owner_login(
     Json(credentials): Json<OwnerLogin>,
 ) -> Result<Json<Value>, Code> {
     let slot = owner_auth_slot(&app, true)?;
-    let root = app.root.clone();
+    let root = app.paths.state().to_path_buf();
     let valid = tokio::task::spawn_blocking(move || {
         let _keep_slot = slot;
         owner::verify(&root, &credentials.username, &credentials.password)
@@ -760,7 +761,9 @@ async fn legacy_login(
     if !legacy_bearer(&app, &headers) {
         return Err(Code::UNAUTHORIZED);
     }
-    if owner::setup(&app.root).map_err(|_| Code::SERVICE_UNAVAILABLE)? != owner::Setup::Legacy {
+    if owner::setup(app.paths.state()).map_err(|_| Code::SERVICE_UNAVAILABLE)?
+        != owner::Setup::Legacy
+    {
         return Err(Code::CONFLICT);
     }
     issue_session(&app, owner::Setup::Legacy)
@@ -818,7 +821,7 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
             )
     );
     let owner_session = owner_token(h).is_some_and(|token| {
-        owner::setup(&app.root).is_ok_and(|mode| session_active(&app, token, mode))
+        owner::setup(app.paths.state()).is_ok_and(|mode| session_active(&app, token, mode))
     });
     let protected_write = !matches!(req.method().as_str(), "GET" | "HEAD")
         && (owner_session
@@ -834,7 +837,7 @@ async fn gate(State(app): State<App>, mut req: Request, next: Next) -> Response 
     // Origin requirement for trusted host-key API callers.
     let browser = h.contains_key("sec-fetch-site");
     let legacy_allowed = legacy_bearer(&app, h)
-        && (!browser || matches!(owner::setup(&app.root), Ok(owner::Setup::Legacy)));
+        && (!browser || matches!(owner::setup(app.paths.state()), Ok(owner::Setup::Legacy)));
 
     let mut session = None;
     let mut res = if h.get("host").is_none_or(|v| v != app.host.as_str())
@@ -879,7 +882,7 @@ async fn inventory(
             let m = &app.fleet.machine[i];
             let reply = m
                 .call(
-                    &app.root,
+                    &app.paths,
                     app.access(session),
                     NodeRequest::Inventory { node: m.id.clone() },
                 )
@@ -954,7 +957,7 @@ async fn storage_check(
         .storage_checks
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS.into_response())?;
-    let reply = match machine.storage(&app.root, access).await {
+    let reply = match machine.storage(&app.paths, access).await {
         Ok(reply) => Some(reply),
         Err(error) => {
             if let Some(refusal) = error.downcast_ref::<SshRefusal>() {
@@ -1044,7 +1047,7 @@ async fn call_hermes_plugins(
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     machine
-        .hermes_plugins(&app.root, app.access(session), resource, operation)
+        .hermes_plugins(&app.paths, app.access(session), resource, operation)
         .await
         .map(Json)
         .map_err(node_error)
@@ -1085,13 +1088,13 @@ async fn read_hermes(
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     machine
-        .discover_hermes(&app.root, app.access(session), review)
+        .discover_hermes(&app.paths, app.access(session), review)
         .await
         .map(Json)
         .map_err(node_error)
 }
-fn configuration(root: PathBuf) -> Result<(PathBuf, String, Fleet)> {
-    let root = root.canonicalize()?;
+fn configuration(paths: &ManagerPaths) -> Result<(String, Fleet)> {
+    let root = paths.state();
     ensure!(
         root.metadata()?.mode() & 0o077 == 0,
         "use a private manager directory (0700)"
@@ -1108,8 +1111,8 @@ fn configuration(root: PathBuf) -> Result<(PathBuf, String, Fleet)> {
         key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
         "use 32 random bytes as hex"
     );
-    let fleet = Fleet::load(&root)?;
-    Ok((root, key.to_owned(), fleet))
+    let fleet = Fleet::load(paths)?;
+    Ok((key.to_owned(), fleet))
 }
 
 fn console_url(port: u16) -> Url {
@@ -1132,9 +1135,14 @@ fn check_origins(fleet: &Fleet, console: &Url) -> Result<()> {
 }
 
 pub fn check_fleet(root: PathBuf, port: u16) -> Result<()> {
-    let (root, _, fleet) = configuration(root)?;
-    Vault::check(&root)?;
-    owner::setup(&root)?;
+    let paths = ManagerPaths::user(&root.canonicalize()?);
+    check_fleet_paths(&paths, port)
+}
+
+fn check_fleet_paths(paths: &ManagerPaths, port: u16) -> Result<()> {
+    let (_, fleet) = configuration(paths)?;
+    Vault::check(paths)?;
+    owner::setup(paths.state())?;
     check_origins(&fleet, &console_url(port))?;
     let mut local = 0;
     let mut resources = 0;
@@ -1158,6 +1166,41 @@ pub fn check_fleet(root: PathBuf, port: u16) -> Result<()> {
         fleet.app.len(),
         fleet.machine.len() - local
     );
+    Ok(())
+}
+
+#[test]
+fn separated_offline_inventory_uses_config_and_state_without_fallback() -> Result<()> {
+    let (_dir, paths) = crate::paths::split_fixture()?;
+    let config = paths.config();
+    let state = paths.state();
+    let node = config.join("node.toml");
+    let fleet = format!("[[machine]]\nid='local'\nlocal='{}'\n", node.display());
+    fs::write(
+        &node,
+        "id='local'\n[[resource]]\nid='console'\nkind='manager'\nport=7810\n",
+    )?;
+    fs::write(config.join("fleet.toml"), &fleet)?;
+    crate::paths::private_fixture_file(&state.join("key"), "a".repeat(64).as_bytes())?;
+    fs::write(state.join("fleet.toml"), "wrong config root")?;
+    fs::write(config.join("key"), "wrong state root")?;
+    fs::write(config.join("enrolled-machines.json"), "wrong state root")?;
+    fs::write(state.join("vault-providers.toml"), "wrong config root")?;
+    check_fleet_paths(&paths, 7810)?;
+    assert_eq!(configuration(&paths)?.0, "a".repeat(64));
+    assert_eq!(fs::read_to_string(config.join("fleet.toml"))?, fleet);
+    assert_eq!(fs::read_to_string(config.join("key"))?, "wrong state root");
+    assert!(!state.join("activity.db").exists());
+    assert!(!state.join("storage.db").exists());
+    assert!(!state.join("vault.db").exists());
+    fs::remove_file(config.join("fleet.toml"))?;
+    fs::write(state.join("fleet.toml"), &fleet)?;
+    assert!(check_fleet_paths(&paths, 7810).is_err());
+    fs::write(config.join("fleet.toml"), &fleet)?;
+    fs::remove_file(state.join("key"))?;
+    fs::remove_file(config.join("key"))?;
+    crate::paths::private_fixture_file(&config.join("key"), "a".repeat(64).as_bytes())?;
+    assert!(configuration(&paths).is_err());
     Ok(())
 }
 
@@ -1201,8 +1244,9 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
             public_console(raw)
         })
         .transpose()?;
-    let (root, key, fleet) = configuration(root)?;
-    owner::setup(&root)?;
+    let paths = ManagerPaths::user(&root.canonicalize()?);
+    let (key, fleet) = configuration(&paths)?;
+    owner::setup(paths.state())?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let console = match public {
         Some(public) => public,
@@ -1214,14 +1258,14 @@ pub async fn serve(root: PathBuf, port: u16) -> Result<()> {
         csp: app_login::csp(&fleet)?,
         #[cfg(feature = "vault")]
         app_launches: Semaphore::new(2),
-        journal: std::sync::Mutex::new(crate::journal::Journal::open(&root)?),
-        storage: std::sync::Mutex::new(StorageStore::new(&root)),
+        journal: std::sync::Mutex::new(crate::journal::Journal::open(paths.state())?),
+        storage: std::sync::Mutex::new(StorageStore::new(paths.state())),
         storage_checks: Semaphore::new(8),
         storage_nodes: fleet.machine.iter().map(|_| Semaphore::new(1)).collect(),
-        vault: Vault::configured(&root)?,
+        vault: Vault::configured(&paths)?,
         #[cfg(feature = "vault")]
         vault_edits: Arc::new(Semaphore::new(1)),
-        root,
+        paths,
         fleet,
         host: host.to_owned(),
         origin: console.origin().ascii_serialization(),
@@ -1484,7 +1528,7 @@ async fn enroll_machine(
         if !app.vault.session_active(token) {
             return Err(Code::LOCKED);
         }
-        crate::enrollment::save(&app.root, entry).map_err(storage_error)
+        crate::enrollment::save(&app.paths, entry).map_err(storage_error)
     })
     .await
     .map_err(storage_error)??;
@@ -1664,7 +1708,7 @@ async fn act(
         let m = &app.fleet.machine[index];
         let result = m
             .call(
-                &app.root,
+                &app.paths,
                 app.access(session),
                 NodeRequest::Act {
                     node: i.node,

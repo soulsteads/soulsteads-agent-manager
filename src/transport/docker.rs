@@ -1,4 +1,4 @@
-use super::{Access, Machine, NodeFailed, NodeReplyTooLarge, Path, Request, SshRefusal};
+use super::{Access, Machine, ManagerPaths, NodeFailed, NodeReplyTooLarge, Request, SshRefusal};
 use crate::docker::{Action, Operation, Outcome, Reply, Report, Response, Status};
 use anyhow::{Result, ensure};
 use std::time::Duration;
@@ -6,13 +6,13 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 impl Machine {
-    pub(crate) async fn containers(&self, root: &Path, access: Access<'_>) -> Report {
+    pub(crate) async fn containers(&self, paths: &ManagerPaths, access: Access<'_>) -> Report {
         let request = Request::Docker {
             node: self.id.clone(),
             request: Operation::Inventory {},
         };
         let budget = Duration::from_secs(if self.ssh.is_some() { 20 } else { 14 });
-        let status = match self.exchange(root, access, request, budget).await {
+        let status = match self.exchange(paths, access, request, budget).await {
             Ok(bytes) => match serde_json::from_slice::<Reply>(&bytes) {
                 Ok(Reply {
                     node,
@@ -25,7 +25,7 @@ impl Machine {
             Err(error) if error.is::<NodeFailed>() => {
                 // An older helper rejects the new request. Check whether its existing protocol answers.
                 let probe = self.call(
-                    root,
+                    paths,
                     access,
                     Request::Inventory {
                         node: self.id.clone(),
@@ -43,7 +43,7 @@ impl Machine {
 
     pub(crate) async fn act_container(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         id: String,
         revision: String,
@@ -60,7 +60,7 @@ impl Machine {
             },
         };
         let bytes = self
-            .exchange(root, access, request, Duration::from_secs(43))
+            .exchange(paths, access, request, Duration::from_secs(43))
             .await?;
         let Reply { node, response } = serde_json::from_slice(&bytes)?;
         ensure!(node == self.id, "wrong Docker reply owner");
