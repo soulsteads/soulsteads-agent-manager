@@ -6,6 +6,18 @@ The agent inventory brings independent machines into one console. Stopping Manag
 
 Use **Setup** for guided registration, new Homes, Hermes or OpenClaw import, backup, recovery and moves. [Read the onboarding and recovery guide](recovery.md) before moving data. Setup generates local operator instructions; the browser cannot read or transfer your agent files.
 
+## Find the right section
+
+| I need to… | Go to |
+| --- | --- |
+| Start a local console manually | [Start the web console](#start-the-web-console) |
+| Validate changes offline | [Check changes before restarting](#check-changes-before-restarting) |
+| Enroll profiles | [Hermes](#hermes-across-machines), [OpenClaw](#openclaw-and-shared-components) |
+| Observe or control services and installs | [Services](#service-status-and-control), [Skillstore install](#install-and-manage-skillstore), [managed software](managed-software.md) |
+| Inspect storage or attach other machines | [Filesystem capacity](#observe-filesystem-capacity), [additional machines](#additional-machines) |
+| Configure the node helper | [Node helper](#node-helper) |
+| Verify changes in a test checkout | [Development checks](#development-checks) |
+
 ## Start the web console
 
 To run Manager as a user service, use the [installer](service.md) instead of the manual setup below. If you [installed with Homebrew](service.md#homebrew-macos-and-linux), skip the build and replace the `manager` assignment below with `brew_prefix="$(brew --prefix soulsteads/manager/soulsteads-agent-manager)" && manager="$brew_prefix/bin/soulsteads-agent-manager"`. Confirm the path before proceeding.
@@ -52,11 +64,15 @@ restarting. Do not post the key or password to chat.
 
 Do not expose the listener directly; for a remote browser use a private SSH tunnel with the same loopback port at both ends. Only trust apps you operate. Keep all settings and `activity.db` private; restart to load new settings.
 
+### Read the dashboard
+
 Start in **Overview** and select a group or machine. Machine coverage counts include every selected machine. Observed resource counts also follow search and product filters. Choose **Need attention** to see unavailable machines and resources with a unit, path or TCP finding. Each affected resource counts once in that queue. The individual finding counts can overlap. Use **Inspect machine** for an unavailable machine or **Inspect resource** for a reported resource. The results are paginated, including in the runtime, agent and service views.
 
 An unavailable machine has unknown resource and unit states. Inventory, application bindings and Activity can fail independently. Refresh to recheck the affected source. An observation more than one minute old cannot authorize a service action from the console. A reported file describes presence and a TCP result describes connectivity. Verify application readiness in the owning application.
 
 Open **Software** to find the official release and install guide for each released Soulsteads product, filter registered resources by machine or group, and open the existing service controls. The bundled release snapshot is not an installed version or a live upgrade check. Unregistered software is not detected. Manager does not run external install scripts. The Skillstore card opens the existing pinned native Linux install flow; an owner must enroll the target and stage the reviewed artifact first. See [the managed software plan](managed-software.md) for what is still manual.
+
+### Review actions and receipts
 
 **Before a restart**, review the registered agent links and current application bindings. These are not a list of active jobs or proof that all users are accounted for. **After a restart**, the console separates the systemd action result, fresh inventory for the exact unit, and the optional Messaging web check. The follow-up is a one-time snapshot, not ongoing monitoring. If the web check did not respond, refresh inventory to check again rather than retrying the restart. Open the owning application to verify the original session or run a private test; Manager does not send a test message.
 
@@ -83,6 +99,8 @@ Open **Hermes** and select a machine. Use **Install or update Hermes on this mac
 
 Manager automatically asks that machine's existing helper to report eligible profiles from approved Hermes roots. A machine with no approved roots shows **Enable discovery on this machine**. You can use **Add profile manually** even when discovery is off.
 
+#### Authorize discovery
+
 On the machine that owns Hermes, append an approved parent root to the existing helper policy. For an SSH machine, change the policy on the remote machine that the existing pinned SSH alias and forced helper command already reach. Give that account read access only to the roots it should report. A new console can still read ordinary inventory from older helpers. Install a discovery-capable helper before adding the new policy keys. No additional SSH access, gateway control, or profile startup is needed.
 
 ```toml
@@ -92,6 +110,8 @@ path = "/srv/hermes"
 ```
 
 Choose an ID unique within that machine and keep it stable. Set an absolute physical parent directory for each root. The helper checks up to four nonoverlapping roots, each with up to 128 profiles. It admits a regular `config.yaml` marker for default or a canonical direct child of `profiles/`. Symlinked roots and other ambiguous bindings require manual review. The selected-machine catalog returns profile IDs and optional names from bounded `profile.yaml` metadata. It does not read `config.yaml` contents, environment, credentials, aliases or sessions. The catalog does not include profile paths. **Review policy addition** requests the path for that exact candidate and prints an observation-only snippet.
+
+#### Review and register a discovered profile
 
 For discovered entries, choose the profile and verify the machine ID, root ID and canonical profile ID before reviewing the policy addition. Reopening the review asks the owning helper to recheck the candidate. For manual entries, enter the existing policy filename, exact profile home, unused resource ID and optional logical ID. The manual path and form values stay in the browser. Manager checks the selected machine's helper before enabling an optional display name. The name overrides the presentation name and does not change grouping, controls or identity. For a registered profile outside approved roots, Manager uses its explicit label or resource ID without reading the profile's metadata.
 
@@ -117,9 +137,13 @@ Register the local machine or [connect additional machines](#additional-machines
 
 An unlinked profile is not necessarily stopped. A running gateway is not evidence of an active session, provider availability or working message delivery. **Refresh** samples the registered resources. Rerun the planner locally and review changes when adding profiles.
 
+#### Inspect a registered profile or service
+
 Use **Inspect resource** from a registered Hermes profile to see its exact observation and same-machine linked services together. If several units link to one profile, choose an exact unit only after verifying its role. A profile with no registered link has unknown service state. A missing configuration marker does not prove that its linked service stopped.
 
 The inspector exposes only actions currently advertised for the exact unit. Before confirming Start, Stop or Restart, review every matching registered profile and the declared IDs for which Manager has no profile. The confirmation shows profile display names when the owning helper can resolve them and always identifies the current resource IDs. It does not establish every affected user or active job. For an unknown result, inspect the current target and the owning application through the Activity receipt before retrying. Continue to use offline staging on the owner machine for changes to policy or service association.
+
+#### Change a profile registration
 
 In the profile inspector, open **Prepare registration change** to stage an explicit display-name change, clear the override, or remove one observation. Clearing an override restores the discovered name where available, otherwise Manager uses the resource ID. Removing a Manager observation leaves Hermes files and existing service grants in place. Review any application bindings to that exact resource before removal. Combined profile-and-service, check or port registrations require manual policy review.
 
@@ -150,6 +174,8 @@ agents = ["atlas"]
 ```
 
 Keep the original machine ID and console probe. [Check the configuration](#check-changes-before-restarting) and refresh. In **OpenClaw**, inspect the state root on its machine. Only a unit on that entry or a same-machine `openclaw` service explicitly assigned to one of its logical IDs counts as linked. A generic gateway, matching name or service on another machine does not. A missing marker differs from an offline machine, where status is unknown.
+
+#### Link shared components
 
 To see an agent’s dependencies, assign the same logical ID to its Home, Messaging, Model Router, Workboard, Skillstore and gateway entries wherever they run. For shared services, list all affected IDs on one entry. **Agents → Inspect agent** shows exact, case-sensitive ID matches across reporting machines. A Home, Hermes or OpenClaw entry without `agents` defaults to its own ID. **Back to agents** and browser Back restore the previous list and filters in the current browser session. After reload and sign-in, the URL restores the tab and selected standard product, finding, service state or outcome. Machine names, group names, agent IDs, search text and tickets stay out of the URL. Groupings describe the operator's registrations.
 
@@ -186,6 +212,8 @@ Register a shared gateway once with all affected profiles. Do not add a second e
 
 On a selected Linux machine, the owner can opt in to **Setup → Install Skillstore** for a trusted, pre-staged native Skillstore executable. Verify the release locally, extract the expected executable into an owner-controlled private directory and record its SHA-256. Use the expected binary for that platform. Manager does not download an artifact, install a system package, or choose an executable from browser input.
 
+#### Stage an approved installation
+
 Append the optional capability to the active owner-private node policy. Use physical paths without symlinks through owner-controlled directories. The source executable and a mode-0700 receipt directory must already exist. Provide mode-0700 parent directories for the unused installed executable and registry destinations. The node helper uses the service owner's HOME and XDG configuration to place the fixed user unit. Grant and inspect service controls separately through the registered Skillstore resource.
 
 ```toml
@@ -199,6 +227,8 @@ state = "/home/operator/.local/skillstore-owner/receipts"
 ```
 
 Update an older helper before adding this capability. The existing policy continues to support ordinary inventory without the new enrollment. On an attached SSH machine, prepare the policy and fixed helper in that machine's owner account.
+
+#### Review, install and verify
 
 Select the enrolled machine and preview the installation. Compare the shown artifact digest to your approved pin, then confirm creation of the executable, private registry and inactive service definition. The preview is read-only. The operation uses the machine owner's existing authority without collecting credentials.
 
@@ -261,11 +291,15 @@ Run `soulsteads-agent-manager check-policy MACHINE /path/to/staged-policy.toml` 
 
 ### Additional machines
 
+#### Prepare the remote helper
+
 Install the same Manager version on the remote machine, built for that host. Give a dedicated SSH key access only to the helper under the account that owns the services. Example prefix for its `authorized_keys` entry (follow with that key's public part):
 
 ```text
 restrict,command="/opt/bin/soulsteads-agent-manager node /srv/manager/node.toml"
 ```
+
+#### Bind a pinned SSH identity
 
 Keep `ssh_config` and `fleet.toml` together in the active state directory: `$HOME/.soulsteads/manager` for the service or `$HOME/manager-state` for the manual setup. In `ssh_config`, configure the exact alias, a dedicated identity and a previously verified host key file. Use absolute paths. The client requests the fixed command `soulsteads-manager-node`; the forced command above supplies its implementation. No credentials or executable paths are accepted from the browser.
 
@@ -347,6 +381,10 @@ A request with `op` set to `act` needs `node`, resource `id`, an advertised `act
 
 ## Development checks
 
+These checks are for disposable development/test environments. They are not production activation procedures.
+
+### Messaging browser handoff
+
 The optional installed Messaging handoff case in `tests/agents.cjs` uses `MANAGER_MESSAGING_BIN` and a pinned local `MANAGER_MESSAGING_NGINX` test executable. Run it in a disposable loopback-only namespace with private scratch, installed Manager and Messaging, OpenSSL, and the Playwright browser tools.
 
 ```sh
@@ -354,6 +392,8 @@ MANAGER_BROWSER=webkit node --test --test-name-pattern='Launch choices' tests/ag
 ```
 
 With both optional paths set, the fixture provisions its own state, synthetic HTTPS certificate, and loopback ingress. Cookie acceptance is tested through ordinary Workspace sign-in. The certificate exception is scoped to the disposable browser context. Without nginx, the optional HTTP test verifies navigation to the separate login page. WebKit may reject Messaging's Secure cookie on HTTP even on loopback. No model or native terminal process is started.
+
+### Native checks
 
 From the checkout, run the native checks on Linux or macOS (as a normal user for the installer test):
 
@@ -368,6 +408,8 @@ python3 tests/install.py
 
 On Linux with Bubblewrap and private user namespaces available, run `cargo test --locked --test hermes_mounts -- --ignored` to verify mounted profiles and duplicate-directory refusal.
 
+### Recovery and remote-machine fixtures
+
 For the optional Linux integration tests, set `MANAGER_BIN` and `SOULSTEADS_BIN` to the absolute paths of the built Manager and an Agent Home CLI supporting both importers. Use simple physical paths without spaces. Set `TMPDIR` to an owned, private (0700) scratch directory outside the checkout. For browser tests, install Playwright where Node can resolve it and set `CHROMIUM` to the absolute browser executable.
 
 ```sh
@@ -381,6 +423,8 @@ tests="$PWD/tests"
 ```
 
 These tests exercise agent inspection, registration, OpenClaw import, Hermes recovery and an SSH node. The SSH test needs Git, Bubblewrap with network and PID namespaces, and OpenSSH client and server tools runnable as a regular user. It generates disposable keys, checks the host pin and forced command, runs a native Home check, disconnects the SSH node and verifies Activity after Manager restarts. It uses loopback, not a second physical machine.
+
+### Browser and service fixtures
 
 For the read-only Chromium service test, set `HERMES_UNIT` and `SOULSTEADS_UNIT` to distinct running user services on the test host, plus `MANAGER_BIN` (absolute path), `CHROMIUM` and Playwright as below. Run `node tests/services.cjs`. It compares two snapshots with systemd, checks profile links, filters and offline states, and never submits service actions.
 

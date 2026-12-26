@@ -6,6 +6,8 @@ use it. The same server ID can appear on different machines. Search by server,
 machine, transport, unit or agent, or narrow the view with the machine and group
 filters. Refresh to get a new observation.
 
+## Register a server
+
 The owner of each enrolled machine adds one entry per server to its private
 [node policy](operations.md#node-helper):
 
@@ -25,12 +27,17 @@ mcp_transport = "stdio"
 agents = ["atlas"]
 ```
 
-Use `stdio`, `streamable-http`, or `sse` (legacy). For HTTP/SSE, `port` is an
-optional TCP check of that exact IPv4 loopback port on the enrolled machine.
-A local systemd user `unit` is optional for any transport. The helper can query
-its state with read-only `systemctl --user show`; the registration cannot grant
-service controls. A client-launched stdio server can be registered without
-either; Manager never launches it to check whether it works.
+### Choose the transport
+
+| Transport | Registration |
+| --- | --- |
+| `stdio` | May be registered without a port or a service. Manager does not launch client-run servers. |
+| `streamable-http` | May include an optional TCP check of the exact IPv4 loopback port. |
+| `sse` (legacy) | Same optional TCP port check. |
+
+A local systemd user `unit` is optional for any transport. The helper can query it with read-only `systemctl --user show`; registration cannot grant service controls.
+
+## Read the inventory
 
 **Configured only** means the host reports the registration without a service or
 port observation. An open port or running unit is evidence about that listener

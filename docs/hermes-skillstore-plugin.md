@@ -6,6 +6,8 @@ node. It does not install or start the registry, load any plugin, edit
 the Hermes config or environment, issue a token, or install any skill.
 Automatic sync and backup are different plugins and are not included.
 
+**Before you start:** you need an enrolled Hermes profile, the approved v0.3.0 artifact files and access to the owning Linux node. Follow the owner steps before opening the console review.
+
 ## Prepare the owner grant
 
 1. As the owner on the machine that runs the profile, place the official
@@ -47,10 +49,14 @@ A pre-existing destination is never overwritten. If the acknowledgment is
 lost, review the profile again rather than assuming nothing changed. This
 check reports the matching files as already present, not as a new install.
 
+### Verify the installed, disabled files
+
 The Hermes plugin inventory labels this release's manifest **Unsupported**
 because it has no explicit `kind: standalone`. Use the installer review to
 verify the files and saved disabled state. Use Hermes' native tools for
 later enable or disable operations on this plugin.
+
+### Configure or enable separately
 
 Configure the executable and an approved registry explicitly before enabling
 the plugin in Hermes; follow the

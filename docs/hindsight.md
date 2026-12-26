@@ -4,6 +4,8 @@ If several agents share a Hindsight server, enroll it once on the machine that
 runs it. Manager can show whether its database is ready, who uses the service,
 and where to open the Hindsight dashboard. Hindsight runs independently of Manager.
 
+## Register the API listener
+
 In that machine's private `node.toml`, add the API listener:
 
 ```toml
@@ -25,6 +27,8 @@ access. If you manage Hindsight in Docker or Podman, the port check still works
 with a locally published API port; leave the unit unset unless the host
 operator already manages it via a systemd user unit.
 
+## Link the dashboard
+
 In Manager's `fleet.toml`, optionally link the Control Plane. Use a URL your
 browser can reach, not a node-local URL unless Manager, Hindsight, and your
 browser are on the same machine:
@@ -39,6 +43,8 @@ url = "http://127.0.0.1:9999"
 
 See [Application registration](operations.md#connect-native-applications). The dashboard
 handles its own sign-in; Manager does not forward Vault credentials.
+
+## Interpret readiness
 
 Manager checks the fixed, unauthenticated `GET /health` on IPv4 loopback.
 A ready badge requires HTTP 200 and Hindsight's healthy/connected JSON.

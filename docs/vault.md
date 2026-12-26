@@ -1,8 +1,16 @@
 # Manage credentials in Vault
 
-Open **Vault** in the Agent Manager console. On first use, choose a separate passphrase of at least 12 UTF-8 bytes. Keep the passphrase available to the operator who reopens the vault. Manager stores credentials in encrypted age containers in the private `vault.db` state file.
+Vault lets the operator keep approved API secrets and SSH login keys outside individual agent settings. Manager stores the values in encrypted age containers in its private `vault.db` state file.
+
+## Set up and use Vault
+
+1. Open **Vault** in the console.
+2. On first use choose a separate passphrase of at least 12 UTF-8 bytes.
+3. Keep it available to the operator who needs to reopen the vault.
 
 Use **Add credential** to store an API secret or an SSH private key under an operator label. Paste a complete unencrypted SSH private key into the masked entry field. Manager parses the key locally, encrypts the value and displays its public fingerprint. A credential page shows the label, type, fingerprint where available, and last update. Use **Rotate** to replace the value under the same entry, or **Delete** to remove an entry after revoking its SSH approvals.
+
+### Unlock and lock
 
 Access Vault through Manager's loopback console or the documented private SSH tunnel. Unlocking enables the current signed-in tab for up to 15 minutes. **Lock vault** or **Sign out** closes that access promptly when Manager is reachable. A lost connection leaves the session bounded by its original expiration. A new unlock replaces the previous unlock session. A restart begins locked. The access key and the vault passphrase serve separate purposes.
 
@@ -81,7 +89,11 @@ The hostname or IP identifies the machine in the console; the stable ID still li
 3. Run `check-inventory` and restart Manager to load the configuration. Open **Vault**, unlock it, and find **SSH bindings**. Review the machine, login and pinned host fingerprint. Choose the credential and approve the binding.
 4. Check the machine in **Agent inventory** from that tab. Manager uses a temporary private OpenSSH agent and the configured host pin for calls to the existing restricted helper. The remote machine owner controls which resource operations the helper grants. Other enrolled vault credentials and the ordinary SSH identity files are outside this machine's vault connection.
 
+### Rotate or revoke an SSH credential
+
 For rotation, authorize the replacement public key on the remote node first. Rotate the stored private key and recheck the machine before removing the old public key from the node. **Revoke** removes Manager's approval and drops active vault-backed connections. A remote operation already received by the helper can still complete. Review Activity and the target before retrying an uncertain action. To remove the public key's remote access, update the remote authorized keys separately.
+
+### If the machine changes or becomes unavailable
 
 Changing the configured host, user, port or host key invalidates the previous approval. Revoke it and review the new settings before approving again. Removed targets remain visible for revocation. An opted-in machine stays unavailable to a tab with a locked vault or missing approval. Existing SSH machines outside `[machine.vault_ssh]` still use their configured SSH aliases.
 
@@ -96,6 +108,8 @@ The standard build includes Vault. A source build with `cargo build --release --
 ## Connect a self-hosted Vaultwarden account
 
 Provider connections currently support a self-hosted Vaultwarden account with the official Bitwarden CLI 2026.11.2 Linux x86-64 standalone executable. Manager requires a physical Linux `tmpfs` at `/dev/shm` for the temporary CLI profile. Local credentials and SSH remain available where the provider runtime is unavailable. Use a dedicated provider account with access limited to the items intended for Manager. In Vaultwarden, **Settings → Security → Keys → View API key** shows its personal client ID and client secret. Record the account UUID from `user.<account UUID>` for configuration. Keep the client secret and that account's master passphrase available for fresh entry in the private Manager console. Manager's local vault passphrase is separate.
+
+### Configure the provider on the host
 
 Place the pinned executable in a trusted private or system-installed path and verify its approved archived binary checksum. Put `vault-providers.toml` in the private Manager state directory with mode `0600`. Replace the example addresses, paths, UUIDs and item kinds. The executable and certificate paths must be absolute, with non-writable-to-others physical parents and trusted ownership.
 
@@ -119,11 +133,17 @@ kind = "ssh_private_key"
 
 Pin the HTTPS DNS hostname and the exact destination IP. The CLI verifies the origin's certificate using its normal trust chain or the separately configured CA. Configure each exact provider item UUID before reviewing it. Manager supports `api_secret` from the Password field of a native Login item and `ssh_private_key` from a native SSH Key item. The CLI syncs the provider account's encrypted data. Manager requests an exact configured item without displaying the account contents in the console. Run `check-inventory` and restart Manager after changing the policy.
 
+### Connect and import an exact item
+
 Unlock the local Vault, find **Provider connections**, and review the hostname before choosing **Connect**. Enter the personal client secret and the provider master passphrase. In **Inspect item**, enter the approved UUID and type. Review the source and choose a local label to save an encrypted copy. Use **SSH bindings** separately to approve the imported SSH key for a pinned machine. No provider operation changes SSH accounts, machine grants or authorized keys.
+
+### Refresh, disconnect or revoke an import
 
 Encrypted copies remain available through the existing local vault when their provider connection ends. **Disconnect** ends the provider session and discards temporary CLI state. **Revoke import** deletes the usable sealed value and removes its Manager SSH bindings. After changing a provider item, select **Refresh from provider**, review the exact replacement and confirm. A bound SSH refresh closes active leases so subsequent calls use the new key. Authorize the replacement public key at the destination first.
 
 When inspection or confirmation completes a provider sync and finds the item in Trash or permanently deleted, Manager refuses the import and revokes any existing local copy and its SSH bindings. An interrupted sync leaves the last reviewed copy intact. Restoring an item in Vaultwarden leaves its former local copy revoked. To use the restored item, delete the revoked record, approve a new import and separately approve its SSH binding. Change the issuing service itself to revoke access outside Manager.
+
+### Session limits and recovery
 
 Provider connections last up to five minutes within the current Vault unlock. Manager clears their private CLI profiles on disconnect, lock or expiry. On abrupt exit, temporary state can remain in this instance's memory-backed directory until restart or reboot. The host's swap configuration can affect memory-backed files. Keep the Manager account and its host restricted to trusted operators.
 

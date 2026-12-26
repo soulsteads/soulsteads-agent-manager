@@ -2,15 +2,43 @@
 
 [Overview](../README.md) · [Operations](operations.md) · [Backup and recovery](recovery.md)
 
+Use this guide to install the console on your own machine, create its first owner account and register a profile. Manager itself runs as your user, independently of the services it observes.
+
+**Choose your installation**
+
+| Method | When to choose it |
+| --- | --- |
+| [First install](#first-install) | Set up a fresh user service on Linux or macOS. |
+| [Homebrew](#homebrew-macos-and-linux) | Install the CLI first; start an optional service separately. |
+| [Package or release archive](packaged-install.md) | Use a particular checksummed artifact. |
+| [Existing or incomplete installation](#existing-or-incomplete-installation) | Preserve a service or state you already have. |
+
+The new shared directory defaults below describe current source. The installer also downloads a pinned release rather than compiling by default; check that release's package instructions before changing an existing installation.
+
 ## First install
 
-Run the installer as your own user (no `sudo`). On Linux, use a login session with a running systemd user manager. On macOS, run it from Terminal in your desktop session:
+### Before you begin
+
+- Run the installer as your own user, without `sudo`.
+- **Linux:** use a login session with a running systemd user manager.
+- **macOS:** run Terminal in your logged-in desktop session.
+
+### Install
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
 ```
 
-This installs a checksum-pinned release without compiling. Supported release architectures are x86-64 and ARM64; Linux archives require glibc 2.39 or later. The script includes its license and dependency notices in the private installation directory. For a checkout build instead, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the account that will manage the inventory, without `sudo`. The [installer](../install.sh) needs Bash, curl and OpenSSL. To build the locked Rust project from source, it also needs stable Rust (1.89 or later) and a C compiler. Use an owned, physical home path with letters, digits, `/`, `.`, `_` or `-`, trusted configuration directories, and no concurrent setup or configuration changes.
+The script installs a checksum-pinned release and includes its license and dependency notices in the private installation directory.
+
+- **Architectures:** x86-64 and ARM64.
+- **Linux archive:** glibc 2.39 or later.
+- **Installer requirements:** Bash, curl and OpenSSL.
+- **Paths:** an owned, physical home path using letters, digits, `/`, `.`, `_` or `-`; trusted configuration directories; no concurrent setup or configuration changes.
+
+For a source build, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` there as the same normal user. Building the locked Rust project also requires stable Rust (1.89 or later) and a C compiler. See the [installer](../install.sh).
+
+### What gets started
 
 - **Linux:** requires a running systemd user manager. Installs `soulsteads-agent-manager.service` under `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`. The installer checks that this directory is in the running user manager’s unit search path before writing files. If that check fails, make sure your shell and the user manager agree on `XDG_CONFIG_HOME`. After writing the unit, the installer refuses to enable or start it if systemd reports any drop-ins or cannot confirm that none apply. It leaves the unit, state and overrides intact for review. On success the service starts now and when the user manager starts. The installer does not enable lingering.
 - **macOS:** run from a logged-in desktop session. Installs `~/Library/LaunchAgents/com.soulsteads.agent-manager.plist` and loads it into your GUI session. It starts again at login. This runs Manager itself; it does not grant Manager control of other LaunchAgents.
@@ -49,7 +77,10 @@ To update the CLI, run `brew upgrade soulsteads/manager/soulsteads-agent-manager
 
 ## First sign-in
 
-Open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser; replace `user@manager-host` with your SSH destination. If you picked another port during install, use that port throughout.
+1. Open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
+2. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser. Replace `user@manager-host` with your own SSH destination. If you chose another port during install, use that port throughout.
+
+### Create your first owner
 
 On a new installation, use the private terminal on the Manager host to issue
 a setup code (the installer prints the command):
@@ -65,6 +96,8 @@ enrollment if needed. A new code replaces the earlier one. The code cannot
 sign in to the dashboard or use its API. Save a generated password before
 continuing; it is displayed once. Then sign in with your username and password.
 An enrolled owner cannot be replaced by issuing another code.
+
+### Existing account or setup key
 
 If an older installation shows **Private setup key**, its existing setup
 flow remains available. If it shows **Access key**, sign in using the existing
@@ -83,6 +116,8 @@ The CLI prompts for a username and masks password entry. To generate a
 password instead, add `--generate`. This command creates the first account
 only; password reset and rotation are not yet provided. Keep the password in
 a password manager. The owner record contains a salted Argon2id hash.
+
+### What happens to sign-in sessions
 
 The browser keeps only an opaque session token in session storage for the
 current Manager origin and tab. Refresh restores the session while it is
@@ -103,9 +138,22 @@ Keep the key on the host, not in a URL, argument, chat, or ticket. On a remote
 server use a private SSH tunnel with the same loopback port on each end.
 Manager does not offer public exposure or self-registration.
 
+### Verify your installation
+
 The installer checks a stable process ID, the sign-in page and rejection of unauthenticated inventory requests. After sign-in, confirm that **local** reports one resource, **console**. This checks Manager’s TCP port only. No agent, profile or remote machine is discovered automatically.
 
-For new user service installations, configuration and private state are under `~/.soulsteads/manager` (0700): `key` and (when set up) `owner-account.json` (0600), `node.toml`, `fleet.toml` and `activity.db`. The service runs independently of your checkout. The executable is installed separately at `~/.soulsteads/bin/soulsteads-agent-manager`. For CLI use, add `~/.soulsteads/bin` to PATH. This is a new default; the installer does not migrate previous installations. Existing service definitions remain untouched.
+### Where files live
+
+New user service installations use these locations:
+
+| Item | Location |
+| --- | --- |
+| Private state and configuration directory (0700) | `~/.soulsteads/manager` |
+| Access key and owner account file (0600) | `key`, `owner-account.json` inside that directory |
+| Inventory and receipts | `node.toml`, `fleet.toml`, `activity.db` inside that directory |
+| Executable | `~/.soulsteads/bin/soulsteads-agent-manager` |
+
+The service runs independently of your checkout. For CLI use, add `~/.soulsteads/bin` to PATH. This is a new default; the installer does not migrate previous installations and leaves existing service definitions untouched.
 
 ### Private HTTPS reverse proxy
 

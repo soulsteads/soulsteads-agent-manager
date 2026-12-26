@@ -2,6 +2,8 @@
 
 The **Software** view shows official releases, installation guides, and the resources your machines report. Select a machine to narrow the registrations. Open a resource to see the existing controls for that machine and service; a registered resource is not proof of its package version. An offline machine or absent registration is not proof that software is missing.
 
+Start by choosing a task below. Package installation, configuration, service startup and runtime health are separate outcomes.
+
 ## What you can do now
 
 | Task | What Manager can do |
@@ -13,15 +15,29 @@ The **Software** view shows official releases, installation guides, and the reso
 | Upgrade a managed native Skillstore installation | [Review both executable digests](operations.md#upgrade-a-managed-native-skillstore-installation) on the selected Linux machine, then confirm while the exact user service is stopped. Manager keeps a private copy of the previous executable and preserves the registry and unit. The service stays stopped. |
 | Upgrade any other product | Use the product’s own package tools and upgrade instructions. The catalog does not execute or automate the upgrade. |
 
-The catalog works without contacting GitHub in the background. Its release snapshots cover twelve stable products and the separate Skillstore Rust preview. ACP and Chat Connector are release references; Agent Computer has local binary installation controls but no service enrollment. The Skillstore preview uses its separate native installation workflow. The **Latest release** link is the authoritative starting point for checking current stable versions and assets. The Rust preview links to its exact preview tag. Read release notes and prerequisites before changing a host.
+### Understand the catalog
+
+The catalog works without contacting GitHub in the background. It includes snapshots of twelve stable products and a separate Skillstore Rust preview.
+
+- ACP and Chat Connector are release references.
+- Agent Computer has local binary installation controls, not service enrollment.
+- Skillstore's Rust preview has a separate native installation workflow.
+
+Use **Latest release** to check current stable versions and assets; the separate Rust preview links to its exact preview tag. Read those release notes and prerequisites before changing a host.
 
 ## Use the same controls over Vault SSH
 
-For each remote machine, [bind a key in Vault](vault.md#approve-an-ssh-credential-for-a-machine). Verify the host fingerprint with the host owner and restrict the authorized key to Manager’s node helper. Then unlock Vault in the calling browser tab and open **Software**. The host list distinguishes a locked vault, an unapproved binding, a disabled Vault build, and an unreachable helper. Failure to connect does not turn a vault-enrolled machine into an ordinary SSH target. If a selected machine disappears from refreshed inventory, Software keeps that selection unavailable until you choose a different scope.
+1. For each remote machine, [bind a key in Vault](vault.md#approve-an-ssh-credential-for-a-machine).
+2. Verify the host fingerprint with its owner and restrict the authorized key to Manager’s node helper.
+3. Unlock Vault in the calling browser tab and open **Software**.
+
+ The host list distinguishes a locked vault, an unapproved binding, a disabled Vault build, and an unreachable helper. Failure to connect does not turn a vault-enrolled machine into an ordinary SSH target. If a selected machine disappears from refreshed inventory, Software keeps that selection unavailable until you choose a different scope.
 
 Manage only the resources the helper reports and the actions that the host owner has granted. The pinned native Skillstore install and upgrade use the same restricted SSH connection. The host owner approves and stages the candidate artifact **on the target host**. The key does not grant arbitrary shell access, package downloads, or file transfers. These rules also apply to future install, upgrade and configuration adapters. Review uncertain receipts before retrying.
 
 ## Messaging: local native package installation (preview)
+
+### Inspect the exact archive
 
 For host owners preparing a native Messaging installation, Manager can inspect
 the exact published v0.7.0 archive for the current Linux x86-64 or ARM64 host.
@@ -38,6 +54,8 @@ does not unpack or execute anything. An archive can change after inspection;
 the installation command verifies a fresh bounded copy before extracting the
 single expected native executable.
 
+### Install into an empty versioned destination
+
 Choose an existing canonical absolute private directory owned by your normal
 user account (0700), and explicitly confirm the reviewed release. The command
 below assumes that you already created that parent and have reviewed the
@@ -46,6 +64,8 @@ release.
 ```sh
 soulsteads-agent-manager install-messaging-artifact ./soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz "$HOME/messaging-install" --confirm-release v0.7.0
 ```
+
+### Verify the result and understand the limits
 
 Manager refuses root, unsupported hosts, glibc older than 2.39, and an existing
 versioned destination. It stages the binary and its receipt privately, syncs
@@ -256,6 +276,8 @@ unverified. No providers, credentials or services are configured or started.
 
 
 ## Approach for managed upgrades
+
+> **Future design:** this section describes a proposed general upgrade workflow, not automatic upgrades available today.
 
 Add a product-specific adapter only after its fresh install, upgrade and recovery can be demonstrated on a disposable host. Manager should remain optional: products retain their own installers, services, credentials, UI, and data.
 

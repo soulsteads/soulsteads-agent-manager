@@ -4,6 +4,8 @@ In **Setup**, choose a task and replace the sample values. Generated instruction
 
 ## Bring an agent
 
+Choose the path according to where your agent already lives. None of these options starts a replacement runtime automatically.
+
 - **Register** existing products without importing them. Map actual units, paths, native app URLs and shared agent IDs. Paths and service names belong to the node; never place credentials in app URLs. Check the observed scope before granting any control.
 - **Create** with the native Agent Home CLI, or **Migrate from Hermes** with its Hermes extra. Select the parent Hermes home and profile, not the live session database. Run inspection, compare selected identity, context, skills and omissions, then apply into a new private directory. Review manual requirements independently. Manager does not add `--include-secrets` or `--allow-partial`. If native inspection blocks, resolve the issue or use the native migration process with an explicit, informed decision. The [Agent Home project](https://github.com/soulsteads/soulsteads-agent-home) owns import behavior.
 - **Migrate from OpenClaw** with an Agent Home CLI that provides `import-openclaw`. Select the agent’s **workspace**, not the state directory containing `openclaw.json`. Inspect the proposed documents and omissions before applying into a fresh directory. The generated commands do not opt into curated memory or individual skills. Review the native report; importing a workspace does not transfer an OpenClaw session or start a replacement gateway.
@@ -20,7 +22,14 @@ soulsteads-agent-manager backup /srv/agents/atlas /srv/backups/atlas-001.bundle 
 
 This runs the offline verifier, checks Git status, creates a standard Git bundle of HEAD and its reachable history, verifies the bundle, and publishes without overwriting an existing file. Save the printed SHA-256 and commit separately in trusted private storage. A checksum is not proof of who produced an archive. The bundle is **not encrypted**; store it only on private encrypted storage. Tracked history may contain sensitive data, including earlier revisions. Review it before transfer.
 
-Uncommitted changes are not included. Dirty status blocks backup, but ignored files, local Git settings, other branch tips, untracked submodule content and external resources are not protected by a clean status. Check workspace tracking explicitly. Do not stage secrets to get them into a backup. Separately protect untracked workspace data, private migration records, credentials, conversations, native session stores, schedules, external memory, attached services and their databases with their owners' backup mechanisms. Never copy a running SQLite database file as a substitute. No automatic rotation or deletion takes place.
+### Know what is and is not backed up
+
+| Included | Not guaranteed by this backup |
+| --- | --- |
+| HEAD and reachable tracked history | Uncommitted and ignored files, local Git settings, other branch tips, untracked submodule content |
+| A verified Git bundle and printed digest | Private migration receipts, credentials, conversations, schedules, native session stores, memory and attached services |
+
+Dirty status blocks backup. Check workspace tracking explicitly and do not stage secrets for the backup. Protect excluded data with its owner's backup mechanism, including service databases. Never copy a running SQLite database file as a substitute. No automatic rotation or deletion takes place.
 
 ## Relocate, move between systems or rehearse a restore
 
