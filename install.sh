@@ -56,8 +56,27 @@ HELP
                 fail "Unsafe install directory: $path"
         fi
     }
+    # The shared executable may be reused only if no other account can
+    # modify it through its mode or another hard link.
+    check_exe() {
+        local metadata mode links
+        check_dir "$suite"
+        check_dir "$bin"
+        [[ -f $exe && ! -L $exe && -O $exe && -x $exe ]] ||
+            fail "Refusing unsafe executable: $exe"
+        metadata=$(stat -c '%a %h' "$exe" 2>/dev/null || stat -f '%Lp %l' "$exe") ||
+            fail "Cannot inspect $exe"
+        read -r mode links <<< "$metadata"
+        [[ $mode =~ ^[0-7]{1,4}$ && $links == 1 ]] && (( (8#$mode & 0022) == 0 )) ||
+            fail "Refusing unsafe executable permissions or link count: $exe"
+    }
+    verify_exe() {
+        check_exe
+        cmp -s "$binary" "$exe" || fail "Refusing to overwrite $exe"
+    }
     check_dir "$suite"
     check_dir "$bin"
+    if [[ -e $exe || -L $exe ]]; then check_exe; fi
     [[ ! -e $state && ! -L $state ]] || fail "Refusing to replace $state; see docs/service.md."
     for tool in openssl curl; do command -v "$tool" >/dev/null || fail "Install $tool first."; done
     service_guide=https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md#first-install
@@ -132,15 +151,15 @@ HELP
         fi
     fi
     [[ $binary = /* && -f $binary && -x $binary ]] || fail 'Choose an absolute executable path.'
+    # Validate any existing published destination before it could be executed
+    # as an explicitly supplied binary, and before creating state.
+    if [[ -e $exe || -L $exe ]]; then verify_exe; fi
     [[ $("$binary" --version) == "$name "* ]] || fail 'Expected an Agent Manager binary.'
 
     # Permit a prior identical CLI-only install, never replace a different file.
     check_dir "$suite"
     check_dir "$bin"
-    if [[ -e $exe || -L $exe ]]; then
-        [[ -f $exe && ! -L $exe && -O $exe && -x $exe ]] && cmp -s "$binary" "$exe" ||
-            fail "Refusing to overwrite $exe"
-    fi
+    if [[ -e $exe || -L $exe ]]; then verify_exe; fi
     for shared in "$suite" "$bin"; do
         if [[ ! -e $shared ]]; then mkdir -m 700 "$shared" || fail "Could not create $shared"; fi
         check_dir "$shared"
@@ -162,15 +181,13 @@ HELP
                 fail "Could not verify $exe"
         )
     fi
-    check_dir "$suite"
-    check_dir "$bin"
-    [[ -f $exe && ! -L $exe && -O $exe && -x $exe ]] && cmp -s "$binary" "$exe" ||
-        fail "Could not verify $exe"
+    verify_exe
     if [[ -n $release ]]; then
         mkdir "$state/notices"
         cp -R "$release/LICENSE" "$release/NOTICE" "$release/dependency-notices" "$state/notices/"
     fi
     openssl rand -hex 32 > "$state/key"
+    verify_exe
     if "$exe" account-enrollment --help >/dev/null 2>&1; then
         : > "$state/owner-enrollment-required"
     elif "$exe" account-setup --help >/dev/null 2>&1; then
@@ -178,6 +195,7 @@ HELP
     fi
     printf '[[machine]]\nid = "local"\nlocal = "%s/node.toml"\n' "$state" > "$state/fleet.toml"
     printf 'id = "local"\n[[resource]]\nid = "console"\nkind = "manager"\nport = %s\n' "$port" > "$state/node.toml"
+    verify_exe
     printf '%s\n' '{"op":"inventory","node":"local"}' | "$exe" node "$state/node.toml" >/dev/null
     mkdir -p "$dir"
     # Exclusive creation: even a concurrent first install must not replace a unit.
@@ -204,6 +222,7 @@ UNIT
         if ! drop_ins=$(systemctl --user show --all -p DropInPaths "$unit") || [[ $drop_ins != 'DropInPaths=' ]]; then
             fail "DropInPaths for $unit was not verified empty; not starting. Inspect with 'systemctl --user cat $unit' and check $file and $state before retrying; see docs/service.md."
         fi
+        verify_exe
         systemctl --user enable --now "$unit"
         systemctl --user is-enabled --quiet "$unit"
         job_pid() { systemctl --user show -p MainPID --value "$unit"; }
@@ -222,6 +241,7 @@ UNIT
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 </dict></plist>
 PLIST
+        verify_exe
         launchctl bootstrap "$domain" "$file"
         # With pipefail, a failed launchctl query stays failed even if awk finds a PID.
         job_pid() { launchctl print "$domain/$label" | awk '$1 == "pid" && $2 == "=" {print $3}'; }
