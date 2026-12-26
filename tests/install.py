@@ -6,6 +6,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import platform as host_platform
+import plistlib
+import shlex
+import time
 from pathlib import Path
 
 import signal
@@ -97,7 +100,7 @@ def install_environment(home, platform):
 def test_install(platform):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
-        state = home / '.soulsteads-agent-manager'
+        state = home / '.soulsteads/manager'
         env = install_environment(home, platform)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -115,6 +118,7 @@ def test_install(platform):
             busy.bind(('127.0.0.1', port))
             busy.listen()
             assert invoke(*args).returncode != 0 and not state.exists()
+        state.parent.mkdir(mode=0o700)
         state.symlink_to(home)
         assert invoke(*args).returncode != 0 and not (home / 'key').exists()
         state.unlink()
@@ -133,6 +137,10 @@ def test_install(platform):
             key = (state / 'key').read_text().strip()
             assert len(key) == 64 and key not in result.stdout + result.stderr
             assert state.stat().st_mode & 0o777 == 0o700
+            installed = home / '.soulsteads/bin' / NAME
+            assert installed.read_bytes() == BINARY.read_bytes()
+            assert installed.parent.stat().st_mode & 0o777 == 0o700
+            assert not (state / 'bin').exists()
             assert (state / 'key').stat().st_mode & 0o777 == 0o600
             request = urllib.request.Request(url + '/api/fleet', headers={'Authorization': 'Bearer ' + key})
             client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -155,6 +163,59 @@ def test_install(platform):
             if (home / 'pid').exists():
                 os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
         print(f'PASS: {platform} service definition, live console, private state and repeat refusal')
+
+
+def test_shared_bin_conflict():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        env = install_environment(home, host_platform.system())
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = str(sock.getsockname()[1])
+        suite = home / '.soulsteads'
+        bin_dir = suite / 'bin'
+        state = suite / 'manager'
+        outside = home / 'outside'
+        outside.mkdir(mode=0o700)
+
+        def invoke():
+            return subprocess.run(['/bin/bash', ROOT / 'install.sh', '--port', port, '--binary', BINARY],
+                                  env=env, cwd=home, capture_output=True, text=True, timeout=30)
+
+        suite.symlink_to(outside)
+        assert invoke().returncode != 0 and not list(outside.iterdir())
+        suite.unlink()
+        suite.mkdir(mode=0o700)
+        bin_dir.symlink_to(outside)
+        assert invoke().returncode != 0 and not list(outside.iterdir()) and not state.exists()
+        bin_dir.unlink()
+        bin_dir.mkdir(mode=0o700)
+        bin_dir.chmod(0o777)
+        assert invoke().returncode != 0 and not state.exists()
+        bin_dir.chmod(0o700)
+        foreign = bin_dir / NAME
+        foreign.write_bytes(b'keep this file')
+        foreign.chmod(0o700)
+        result = invoke()
+        assert result.returncode != 0 and 'Refusing to overwrite' in result.stderr
+        assert foreign.read_bytes() == b'keep this file' and not state.exists()
+        foreign.unlink()
+        foreign.symlink_to(BINARY)
+        assert invoke().returncode != 0 and foreign.is_symlink() and not state.exists()
+        foreign.unlink()
+        # With an identical existing CLI, configure only the private user state.
+        foreign.write_bytes(BINARY.read_bytes())
+        foreign.chmod(0o700)
+        identity = (foreign.stat().st_dev, foreign.stat().st_ino)
+        try:
+            result = invoke()
+            assert result.returncode == 0, result.stderr
+            assert identity == (foreign.stat().st_dev, foreign.stat().st_ino)
+            assert state.is_dir() and not (state / 'bin').exists()
+        finally:
+            if (home / 'pid').exists():
+                os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
+        print('PASS: shared bin symlink/unsafe mode/conflict refusal; identical CLI reused')
 
 
 def test_startup_probe_failure(platform, failure):
@@ -194,13 +255,14 @@ def test_startup_probe_failure(platform, failure):
         failed_probes = (home / 'failed-probes').read_text().splitlines()
         assert failed_probes and set(failed_probes) == {f'{failure} {expected}'}, failed_probes
         assert result.returncode != 0 and not result.stdout, (platform, failure, result)
-        state = home / f'.{NAME}'
+        state = home / '.soulsteads/manager'
         service = (home / f'.config/systemd/user/{NAME}.service' if platform == 'Linux'
                    else home / 'Library/LaunchAgents/com.soulsteads.agent-manager.plist')
         assert f'Service not verified. Inspect {service} and {state}' in result.stderr, result.stderr
         assert service.is_file() and (home / 'pid').read_text() == '12345'
-        for artifact in ('key', 'fleet.toml', 'node.toml', f'bin/{NAME}'):
+        for artifact in ('key', 'fleet.toml', 'node.toml'):
             assert (state / artifact).is_file(), artifact
+        assert (home / '.soulsteads/bin' / NAME).is_file()
         print(f'PASS: {platform} rejects failed {failure} with matching stdout and keeps startup evidence')
 
 
@@ -326,7 +388,7 @@ def test_linux_drop_ins_block_activation():
             calls = (home / 'systemctl-write').read_text().splitlines()
             assert calls == ['--user daemon-reload'], (case, calls, result.stderr)
             assert result.returncode != 0 and 'DropInPaths' in result.stderr, (case, result.stderr)
-            assert unit.is_file() and (home / f'.{NAME}/key').is_file()
+            assert unit.is_file() and (home / '.soulsteads/manager/key').is_file()
             if case == 'leftover drop-in':
                 assert override.read_bytes() == contents
             print(f'PASS: Linux refuses activation with {case}')
@@ -440,12 +502,38 @@ def test_documented_download():
     print('PASS: incomplete download cannot start setup; complete documented pipeline executes')
 
 
+def test_cli_release():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        scratch = home / 'scratch'
+        scratch.mkdir(mode=0o700)
+        env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch))
+        env.pop('SOULSTEADS_BIN_DIR', None)
+        script = ROOT / 'scripts/install-release.sh'
+        binary = home / '.soulsteads/bin' / NAME
+        preview = subprocess.run(['/bin/bash', script, '--dry-run'], env=env,
+                                 capture_output=True, text=True, timeout=15)
+        assert preview.returncode == 0 and str(binary) in preview.stdout, preview.stderr
+        assert not binary.exists()
+        override = dict(env, SOULSTEADS_BIN_DIR=str(home / 'different-bin'))
+        result = subprocess.run(['/bin/bash', script, '--dry-run'], env=override,
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0 and str(home / 'different-bin' / NAME) in result.stdout
+        result = subprocess.run(['/bin/bash', script], env=env, capture_output=True, text=True, timeout=210)
+        assert result.returncode == 0, result.stderr
+        assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
+        assert binary.parent.stat().st_mode & 0o777 == 0o700
+        assert not (home / '.soulsteads/manager').exists()
+        assert not (home / '.local/bin' / NAME).exists()
+        print('PASS: verified CLI-only release at shared user bin; override preview is write-free')
+
+
 def test_streamed_release():
     source = (ROOT / 'install.sh').read_bytes()
     version = '0.2.0'
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
-        state = home / f'.{NAME}'
+        state = home / '.soulsteads/manager'
         env = install_environment(home, host_platform.system())
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -468,8 +556,12 @@ def test_streamed_release():
         try:
             result = stream(source)
             assert result.returncode == 0, result.stderr
-            binary = state / 'bin' / NAME
+            binary = home / '.soulsteads/bin' / NAME
             assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} {version}'
+            assert state.stat().st_mode & 0o777 == 0o700
+            assert binary.parent.stat().st_mode & 0o777 == 0o700
+            assert not (state / 'bin').exists()
+            assert not (home / '.soulsteads-agent-manager').exists()
             assert (state / 'notices/LICENSE').is_file() and (state / 'notices/dependency-notices').is_dir()
             key = (state / 'key').read_text().strip()
             assert len(key) == 64 and key.encode() not in result.stdout + result.stderr
@@ -483,6 +575,47 @@ def test_streamed_release():
             assert len(fleet) == 1 and fleet[0]['online']
             assert stream(source).returncode != 0
             assert (state / 'key').read_text().strip() == key
+            # Reuse the exact installed service arguments, preserving the
+            # private directory. The shims avoid altering the caller's OS jobs.
+            original_pid = int((home / 'pid').read_text())
+            os.kill(original_pid, signal.SIGTERM)
+            (home / 'pid').unlink()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with socket.socket() as sock:
+                    if sock.connect_ex(('127.0.0.1', port)):
+                        break
+                time.sleep(0.05)
+            else:
+                raise AssertionError('original fixture service did not stop')
+            if host_platform.system() == 'Linux':
+                unit = home / f'.config/systemd/user/{NAME}.service'
+                argv = shlex.split(next(row[10:] for row in unit.read_text().splitlines()
+                                        if row.startswith('ExecStart=')))
+            else:
+                unit = home / 'Library/LaunchAgents/com.soulsteads.agent-manager.plist'
+                argv = plistlib.loads(unit.read_bytes())['ProgramArguments']
+            assert argv[:3] == [str(binary), 'serve', str(state)]
+            with open(os.devnull, 'wb') as null:
+                child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+                                         stdout=null, stderr=null)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    try:
+                        with client.open(req, timeout=1) as response:
+                            assert json.load(response) == fleet
+                        break
+                    except OSError:
+                        if child.poll() is not None:
+                            raise AssertionError('restored service exited')
+                        time.sleep(0.1)
+                else:
+                    raise AssertionError('restored service was not ready')
+                assert (state / 'key').read_text().strip() == key
+            finally:
+                child.terminate()
+                child.wait(timeout=10)
         finally:
             if (home / 'pid').exists():
                 os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
@@ -492,9 +625,12 @@ def test_streamed_release():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--streamed-release']:
         test_no_login_session()
+        test_shared_bin_conflict()
         test_documented_download()
+        test_cli_release()
         test_streamed_release()
         sys.exit()
+    test_shared_bin_conflict()
     test_linux_unit_path()
     test_linux_failed_fragment_path_blocks_activation()
     test_linux_drop_ins_block_activation()

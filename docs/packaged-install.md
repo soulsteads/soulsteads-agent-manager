@@ -4,7 +4,7 @@ A release archive contains the Manager executable, the optional user-service ins
 
 Extract the archive, then run `bin/soulsteads-agent-manager --version` from its top-level directory. To configure a user service, run `bash install.sh --binary "$PWD/bin/soulsteads-agent-manager"` from that directory. The same archive layout is used on Linux and macOS. See the [service guide](service.md) for first sign-in and safe upgrades.
 
-Linux Debian packages install the CLI and the optional service installer without starting a service. After verifying the release checksum, install the package with your package manager and run `soulsteads-agent-manager --version`. To configure a user service, run `bash /usr/share/soulsteads-agent-manager/install.sh --binary /usr/bin/soulsteads-agent-manager` as your own account.
+Linux Debian packages install the CLI and the optional service installer without starting a service. After verifying the release checksum, install the package with your package manager and run `soulsteads-agent-manager --version`. To configure a user service, run `bash /usr/share/soulsteads-agent-manager/install.sh --binary /usr/bin/soulsteads-agent-manager` as your own account. The optional user service uses the new per-user configuration and executable paths described in [service setup](service.md). Debian itself remains a CLI-only package and retains its package-managed binary location; a system service with separate configuration and durable state is not configured by this installer.
 
 ## Dependency notices
 
