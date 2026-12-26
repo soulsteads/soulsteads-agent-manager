@@ -51,6 +51,14 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/owner-browser.cjs
+      - name: Verify Software and SSH Workboard recovery in Chromium
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM_BIN="$(command -v google-chrome || command -v chromium)"
+          MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/software.cjs
       - name: Verify owner-confirmed Messaging installation through the real API
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash

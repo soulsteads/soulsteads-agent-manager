@@ -73,6 +73,7 @@
   let pageNumber = 1;
   const routeMemory = new Map();
   const absentBindings = new Set();
+  const workboardSshInstalls = new Map();
   const sources = { fleet: "Agent inventory", apps: "application bindings", history: "activity receipts" };
   const loading = new Set();
   let discovery = null;
@@ -408,6 +409,7 @@
     receipts = [];
     available = {};
     routeMemory.clear();
+    workboardSshInstalls.clear();
     storage.clear();
     containers.clear();
     storageSelection = null;
@@ -2414,11 +2416,58 @@
       default: return "Unavailable · Check the SSH target and node helper";
     }
   }
+  function renderWorkboardSshInstalls(panel) {
+    for (const { host, directory, outcome } of workboardSshInstalls.values()) {
+      const status = text("");
+      if (outcome === "pending") {
+        status.textContent = "Installing the reviewed Workboard binary…";
+      } else if (outcome === "installed") {
+        status.textContent = "Workboard binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.";
+      } else if (outcome === "receipt_matches") {
+        status.textContent = "The confirmation reply was not verified, but the reviewed destination contains a matching binary and receipt. Runtime and service health remain unverified.";
+      } else {
+        status.textContent = "Installation outcome unknown. Before retrying, verify the receipt on the SSH host in ";
+        status.append(el("code", directory), ". Current install status may describe a different directory.");
+      }
+      panel.append(box("card", el("h2", `Workboard install · ${host}`), status));
+    }
+  }
+  async function confirmWorkboardSsh(target, base, review, ownerSession, failed) {
+    const node = target.id;
+    if (workboardSshInstalls.get(node)?.outcome === "pending") return;
+    const install = { host: machineLabel(target), directory: review.install_directory, outcome: "pending" };
+    const update = () => {
+      const panel = $("workboard-ssh-installs");
+      if (panel) {
+        panel.replaceChildren();
+        renderWorkboardSshInstalls(panel);
+      }
+      const inspect = $("workboard-ssh-inspect");
+      if (inspect?.dataset.node === node) inspect.disabled = install.outcome === "pending";
+    };
+    workboardSshInstalls.set(node, install);
+    update();
+    try {
+      const response = await api(base + "/confirm", { ticket: review.ticket, release: review.release });
+      install.outcome = response.outcome === "installed" || response.outcome === "receipt_matches"
+        ? response.outcome : "unconfirmed";
+    } catch (error) {
+      if (session === ownerSession && failed(error)) return;
+      install.outcome = "unconfirmed";
+    }
+    if (session === ownerSession) update();
+  }
   function renderSoftware(out, {group, host, kind, q}) {
     const machines = fleet.filter((m) => (!group || m.group === group) && (!host || m.id === host));
     const unknown = machines.filter((m) => !m.online);
     out.append(text("Find official installs and upgrades, and manage services already registered on your machines. Each product installs and runs independently."));
     out.append(text("Release versions below are a catalog snapshot, not installed versions. Use Latest release to check for newer packages."));
+    // A destination belongs to the submitted review, not the latest fleet row.
+    const installs = el("div");
+    installs.id = "workboard-ssh-installs";
+    installs.setAttribute("aria-live", "polite");
+    renderWorkboardSshInstalls(installs);
+    out.append(installs);
     if (!available.fleet)
       out.append(box("warning", text("Host inventory unavailable. Software links are still available.")));
     else if (unknown.length)
@@ -2520,32 +2569,26 @@
             status.textContent = `Install only ${label} ${version} on ${machineLabel(target)}${remote ? " over enrolled SSH" : " into the owner's enrolled unused directory"}. No service starts. Review expires in five minutes.`;
             if (remote) status.append(" Destination: ", el("code", directory));
             status.append(" SHA-256: ", el("code", digest));
-            const showUnconfirmed = () => {
-              if (remote) {
-                status.textContent = "Installation outcome unknown. Before retrying, verify the receipt on the SSH host in ";
-                status.append(el("code", directory), ". Current install status may describe a different directory.");
-              } else {
-                status.textContent = "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
-              }
-            };
             controls.append(btn(`Confirm ${label} installation`, async () => {
               if (!current(ownerSession)) return;
               controls.replaceChildren();
+              if (remote) {
+                status.textContent = "See the Workboard install result above.";
+                await confirmWorkboardSsh(target, base, result, ownerSession, failed);
+                return;
+              }
               inspect.disabled = true;
               status.textContent = `Installing the reviewed ${label} binary…`;
+              const unconfirmed = "Installation outcome unconfirmed. Check the local installation receipt before retrying.";
               try {
                 const response = await api(base + "/confirm", { ticket: result.ticket, release: result.release });
                 if (!current(ownerSession)) return;
-                if (response.outcome === "installed") {
-                  status.textContent = `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`;
-                } else if (response.outcome === "receipt_matches" && remote) {
-                  status.textContent = "The confirmation reply was not verified, but the reviewed destination contains a matching binary and receipt. Runtime and service health remain unverified.";
-                } else {
-                  showUnconfirmed();
-                }
+                status.textContent = response.outcome === "installed"
+                  ? `${label} binary and receipt verified. No user service was started. Check the installation receipt before continuing setup.`
+                  : unconfirmed;
               } catch (error) {
                 if (!current(ownerSession) || failed(error)) return;
-                showUnconfirmed();
+                status.textContent = unconfirmed;
               } finally {
                 if (current(ownerSession)) inspect.disabled = false;
               }
@@ -2602,7 +2645,11 @@
             if (current(ownerSession)) inspect.disabled = false;
           }
         }, "inspect");
-        inspect.disabled = !supported;
+        if (remote && supported) {
+          inspect.id = "workboard-ssh-inspect";
+          inspect.dataset.node = target.id;
+        }
+        inspect.disabled = !supported || (remote && workboardSshInstalls.get(target?.id)?.outcome === "pending");
         card.append(inspect, status, controls);
       }
       if (entry.kind === "skillstore") {
