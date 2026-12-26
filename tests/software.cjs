@@ -9,6 +9,77 @@ const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const assert = require("node:assert/strict");
 
+// Intercept only inventory and the SSH install API. The actual Manager serves
+// the console and authenticates; no SSH connection or package install occurs.
+async function workboardRefresh(browser, url, key) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  page.setDefaultTimeout(6000);
+  const directory = "/fixture/reviewed/soulsteads-agent-workboard-v0.5.0";
+  const release = "v0.5.0";
+  const archive_sha256 = "a".repeat(64);
+  const ticket = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const confirms = [];
+  let offline = false;
+  let dispatch, complete;
+  const started = new Promise(resolve => { dispatch = resolve; });
+  const waiting = new Promise(resolve => { complete = resolve; });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const base = url + "/api/native-install/fixture-ssh/workboard";
+  try {
+    await page.route(url + "/api/fleet", route => route.fulfill({ json: [{
+      id: "fixture-ssh", transport: "ssh", vault_ssh: true, online: !offline,
+      vault_ssh_status: offline ? "locked" : "connected", resources: [],
+    }] }));
+    await page.route(base, route => route.fulfill({ json: {
+      outcome: "archive_verified", release, archive_sha256, install_granted: true,
+    } }));
+    await page.route(base + "/preview", route => route.fulfill({ json: {
+      release, archive_sha256, ticket, install_directory: directory,
+    } }));
+    await page.route(base + "/confirm", async route => {
+      confirms.push(route.request().postDataJSON());
+      dispatch();
+      await waiting;
+      await route.fulfill({ json: { outcome: "unconfirmed" } });
+    });
+    await page.goto(url + "/?view=software");
+    await page.getByLabel("Access key").fill(key);
+    await button("Sign in").click();
+    await page.locator('#machine option[value="fixture-ssh"]').waitFor({ state: "attached" });
+    await page.getByLabel("Machine", { exact: true }).selectOption("fixture-ssh");
+    const inspect = button("Check SSH Workboard install");
+    await inspect.click();
+    await button("Review Workboard installation").click();
+    await page.getByText(directory, { exact: true }).waitFor();
+    await button("Confirm Workboard installation").click();
+    await started;
+    await button("Refresh").click();
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+    const inspectDisabledWhilePending = await inspect.isDisabled();
+    offline = true;
+    await button("Refresh").click();
+    await page.getByText("fixture-ssh · Unlock Vault", { exact: true }).waitFor();
+    complete();
+    const recovery = page.getByText(/Installation outcome unknown\./);
+    await recovery.getByText(directory, { exact: true }).waitFor();
+    await button("Refresh").click();
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+    await recovery.getByText(directory, { exact: true }).waitFor();
+    assert.equal(inspectDisabledWhilePending, true);
+    assert.deepEqual(confirms, [{ ticket, release }]);
+    assert.equal(await button("Confirm Workboard installation").count(), 0);
+    await button("Sign out").click();
+    await page.getByLabel("Access key").fill(key);
+    await button("Sign in").click();
+    await button("Refresh").waitFor();
+    assert.equal(await page.getByText(directory, { exact: true }).count(), 0);
+    console.log("PASS: SSH Workboard recovery survives inventory refresh and clears on sign-out");
+  } finally {
+    complete();
+    await page.close();
+  }
+}
+
 async function main() {
   const root = mkdtempSync(join(tmpdir(), "manager-software-"));
   const key = randomBytes(32).toString("hex");
@@ -131,6 +202,7 @@ local='${join(root, "offline.toml")}'
       assert.deepEqual(errors, []);
       await page.close();
     }
+    await workboardRefresh(browser, url, key);
   } finally {
     await browser?.close();
     if (manager?.exitCode === null && manager.pid) {

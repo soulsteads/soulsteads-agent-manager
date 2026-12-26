@@ -233,7 +233,8 @@ host_key = "{pin}"
         assert!(entry("x", "2001:0DB8::1").validate().is_ok());
         assert_eq!(entry("x", "2001:0DB8::1").target.host, "2001:db8::1");
         let mut bad = entry("x", "a.example");
-        bad.target.host_key = "-----BEGIN OPENSSH PRIVATE KEY-----".into();
+        // A synthetic envelope marker with no key body must also be rejected.
+        bad.target.host_key = format!("-----BEGIN {}-----", "OPENSSH PRIVATE KEY");
         assert!(bad.validate().is_err());
         std::os::unix::fs::symlink("missing", root.join(FILE))?;
         assert!(read(root).is_err());

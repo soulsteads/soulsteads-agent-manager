@@ -1,4 +1,5 @@
 mod http_health;
+pub(crate) mod workboard_install;
 
 use crate::disk::{self, Enrollment};
 use crate::docker;
@@ -31,6 +32,7 @@ struct Policy {
     hermes_root: Vec<Root>,
     skillstore_install: Option<InstallPolicy>,
     messaging_install_observation: Option<crate::messaging_artifact::ObservationPolicy>,
+    workboard_ssh_install: Option<crate::messaging_artifact::ObservationPolicy>,
     #[serde(default)]
     native_install: std::collections::HashMap<
         crate::messaging_artifact::NativeProduct,
@@ -115,6 +117,10 @@ pub enum Request {
     SkillstoreInstall {
         node: String,
         request: InstallOperation,
+    },
+    WorkboardInstall {
+        node: String,
+        request: workboard_install::Operation,
     },
     HermesSkillstorePlugin {
         node: String,
@@ -639,6 +645,9 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
     if let Some(observation) = &policy.messaging_install_observation {
         observation.validate()?;
     }
+    if let Some(observation) = &policy.workboard_ssh_install {
+        observation.validate()?;
+    }
     for (product, grant) in &policy.native_install {
         ensure!(
             *product != crate::messaging_artifact::NativeProduct::Messaging,
@@ -737,7 +746,7 @@ fn validate(policy: &Policy, node: &str) -> Result<()> {
     Ok(())
 }
 
-/// Local Manager caller only; intentionally not part of the node RPC enum.
+/// Local Manager grant only; the SSH operation uses a distinct policy field.
 fn native_grant(
     policy: &Policy,
     product: crate::messaging_artifact::NativeProduct,
@@ -949,7 +958,8 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::HermesPlugins { .. }
         | Request::SkillstoreInstall { .. }
         | Request::HermesSkillstorePlugin { .. }
-        | Request::SkillstoreBackup { .. } => {
+        | Request::SkillstoreBackup { .. }
+        | Request::WorkboardInstall { .. } => {
             anyhow::bail!("expected an inventory or service request")
         }
     };
@@ -971,7 +981,8 @@ pub async fn dispatch(file: &Path, request: Request) -> Result<Reply> {
         | Request::HermesPlugins { .. }
         | Request::SkillstoreInstall { .. }
         | Request::HermesSkillstorePlugin { .. }
-        | Request::SkillstoreBackup { .. } => unreachable!(),
+        | Request::SkillstoreBackup { .. }
+        | Request::WorkboardInstall { .. } => unreachable!(),
         Request::Act {
             id,
             action,

@@ -1,5 +1,5 @@
-//! Local, owner-invoked verification and staged native product installation.
-//! No network, remote requests, service control, or activation.
+//! Host-local verification and staged native product installation.
+//! No network access, service control, or activation in this installer.
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -30,8 +30,8 @@ impl NativeProduct {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    fn directory(self) -> &'static str {
+    // A non-Linux console also validates destinations from Linux helpers.
+    pub(crate) fn directory(self) -> &'static str {
         match self {
             Self::Messaging => "soulsteads-agent-messaging-v0.7.0",
             Self::Workboard => "soulsteads-agent-workboard-v0.5.0",
@@ -333,6 +333,10 @@ pub(crate) struct ObservationPolicy {
 }
 
 impl ObservationPolicy {
+    pub(crate) fn install_directory(&self, product: NativeProduct) -> std::path::PathBuf {
+        self.root.join(product.directory())
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.inspect
@@ -346,26 +350,23 @@ impl ObservationPolicy {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, serde::Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Observation {
     NotEnrolled,
     Unavailable,
-    #[cfg(target_os = "linux")]
     ArchiveRejected,
-    #[cfg(target_os = "linux")]
     ArchiveVerified,
-    #[cfg(target_os = "linux")]
     ReceiptMatches,
-    #[cfg(target_os = "linux")]
     ExistingUnverified,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Status {
     pub outcome: Observation,
-    pub release: &'static str,
-    pub archive_sha256: Option<&'static str>,
+    pub release: String,
+    pub archive_sha256: Option<String>,
     pub runtime_checked: bool,
     pub install_granted: bool,
 }
@@ -378,8 +379,8 @@ impl Status {
     ) -> Self {
         Self {
             outcome,
-            release: product.version(),
-            archive_sha256,
+            release: product.version().into(),
+            archive_sha256: archive_sha256.map(str::to_owned),
             runtime_checked: false,
             install_granted: false,
         }
@@ -401,14 +402,38 @@ pub(crate) fn observe(product: NativeProduct, policy: &ObservationPolicy) -> Sta
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct InstallBinding {
     product: NativeProduct,
-    root_dev: u64,
-    root_ino: u64,
-    root_uid: u32,
-    root_mode: u32,
+    chain: Vec<DirectoryIdentity>,
     pub(crate) archive_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct DirectoryIdentity {
+    device: u64,
+    inode: u64,
+    uid: u32,
+    mode: u32,
+}
+
+pub(crate) fn is_pinned_workboard(digest: &str) -> bool {
+    [WORKBOARD_X86_64.sha256, WORKBOARD_AARCH64.sha256].contains(&digest)
+}
+
+pub(crate) fn reconcile_install(
+    product: NativeProduct,
+    policy: &ObservationPolicy,
+    matches_review: impl FnOnce(&InstallBinding) -> Result<bool>,
+) -> Result<bool> {
+    policy.validate()?;
+    #[cfg(target_os = "linux")]
+    return local::reconcile_install(policy, target(product)?, matches_review);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (product, matches_review);
+        Ok(false)
+    }
 }
 
 pub(crate) fn review_install(
@@ -503,6 +528,93 @@ mod local {
     const RECEIPT: &str = "install-receipt.json";
     const MAX_BINARY: u64 = 256 * 1024 * 1024;
 
+    struct InstallRoot<'a> {
+        path: &'a Path,
+        file: File,
+        chain: Vec<DirectoryIdentity>,
+        uid: u32,
+    }
+
+    impl<'a> InstallRoot<'a> {
+        fn open(path: &'a Path) -> Result<Self> {
+            use std::path::{Component, PathBuf};
+
+            let uid = crate::policy_edit::owner_uid();
+            ensure!(uid != 0, "run as the host owner, not root");
+            let lexical: PathBuf = path.components().collect();
+            ensure!(
+                path.is_absolute() && lexical.as_os_str() == path.as_os_str(),
+                "use an absolute physical install parent"
+            );
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let mut file = File::from(at::openat(at::CWD, "/", flags, Mode::empty())?);
+            let identity = |file: &File| -> Result<DirectoryIdentity> {
+                let meta = file.metadata()?;
+                Ok(DirectoryIdentity {
+                    device: meta.dev(),
+                    inode: meta.ino(),
+                    uid: meta.uid(),
+                    mode: meta.mode(),
+                })
+            };
+            // `/` is the mount namespace anchor. Keep its identity even in
+            // user namespaces where its owner can be unmapped.
+            let mut chain = vec![identity(&file)?];
+            ensure!(chain[0].mode & 0o022 == 0, "unsafe namespace root");
+            for component in path.components().skip(1) {
+                let Component::Normal(name) = component else {
+                    anyhow::bail!("invalid install parent");
+                };
+                file = File::from(at::openat(&file, name, flags, Mode::empty())?);
+                let dir = identity(&file)?;
+                ensure!(
+                    (dir.uid == 0 || dir.uid == uid)
+                        && (dir.mode & 0o022 == 0 || (dir.uid == 0 && dir.mode & 0o1000 != 0)),
+                    "install parent has an unsafe ancestor"
+                );
+                chain.push(dir);
+            }
+            let leaf = chain.last().context("missing install parent identity")?;
+            ensure!(
+                chain.len() > 1 && leaf.uid == uid && leaf.mode & 0o777 == 0o700,
+                "use an owned private install parent (0700)"
+            );
+            Ok(Self {
+                path,
+                file,
+                chain,
+                uid,
+            })
+        }
+
+        fn recheck(&self) -> Result<()> {
+            ensure!(
+                Self::open(self.path)?.chain == self.chain,
+                "install parent chain changed"
+            );
+            Ok(())
+        }
+
+        fn unused(&self, product: NativeProduct) -> Result<()> {
+            ensure!(
+                matches!(
+                    at::statat(&self.file, product.directory(), AtFlags::SYMLINK_NOFOLLOW),
+                    Err(rustix::io::Errno::NOENT)
+                ),
+                "destination exists or cannot be inspected"
+            );
+            Ok(())
+        }
+
+        fn binding(&self, release: Release) -> InstallBinding {
+            InstallBinding {
+                product: release.product,
+                chain: self.chain.clone(),
+                archive_sha256: release.sha256.into(),
+            }
+        }
+    }
+
     // Hold both the reviewed root and a private child descriptor. Never
     // create or clean up files by resolving the configured root pathname.
     struct Stage<'a> {
@@ -570,8 +682,8 @@ mod local {
             Ok(file)
         }
 
-        fn verify(&self, root: &Path, parent: &fs::Metadata, name: &str) -> Result<()> {
-            ensure!(same_directory(root, parent)?, "install parent changed");
+        fn verify(&self, root: &InstallRoot<'_>, name: &str) -> Result<()> {
+            root.recheck()?;
             ensure!(
                 relative_dir_matches(self.root, name, &self.metadata)?,
                 "staging directory binding changed"
@@ -619,65 +731,21 @@ mod local {
         Ok(a.dev() == b.dev() && a.ino() == b.ino())
     }
 
-    fn open_root(product: NativeProduct, root: &Path) -> Result<(File, fs::Metadata)> {
-        ensure!(
-            crate::policy_edit::owner_uid() != 0,
-            "run as the host owner, not root"
-        );
-        ensure!(
-            root.is_absolute() && fs::canonicalize(root)? == root,
-            "choose an existing canonical absolute install parent (no symlinks)"
-        );
-        crate::owner::private_root(root)?;
-        let root_file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
-            .open(root)?;
-        let parent = root_file.metadata()?;
-        ensure!(
-            parent.uid() == crate::policy_edit::owner_uid() && parent.mode() & 0o077 == 0,
-            "use an owned private install parent (0700)"
-        );
-        ensure!(same_directory(root, &parent)?, "install parent changed");
-        match at::statat(&root_file, product.directory(), AtFlags::SYMLINK_NOFOLLOW) {
-            Err(rustix::io::Errno::NOENT) => {}
-            _ => anyhow::bail!("destination exists or cannot be inspected"),
-        }
-        Ok((root_file, parent))
-    }
-
-    fn binding(
-        product: NativeProduct,
-        parent: &fs::Metadata,
-        archive_sha256: String,
-    ) -> InstallBinding {
-        InstallBinding {
-            product,
-            root_dev: parent.dev(),
-            root_ino: parent.ino(),
-            root_uid: parent.uid(),
-            root_mode: parent.mode(),
-            archive_sha256,
-        }
-    }
-
     pub(super) fn review_install(
         product: NativeProduct,
         policy: &ObservationPolicy,
     ) -> Result<InstallBinding> {
         let release = target(product)?;
         check_glibc(product)?;
-        let (_root_file, parent) = open_root(product, &policy.root)?;
+        let root = InstallRoot::open(&policy.root)?;
+        root.unused(product)?;
         ensure!(
             fs::canonicalize(&policy.archive)? == policy.archive,
             "archive path must be canonical"
         );
-        let inspection = inspect_expected(&policy.archive, release)?;
-        ensure!(
-            same_directory(&policy.root, &parent)?,
-            "install parent changed"
-        );
-        Ok(binding(product, &parent, inspection.sha256))
+        inspect_expected(&policy.archive, release)?;
+        root.recheck()?;
+        Ok(root.binding(release))
     }
 
     pub(super) fn install_reviewed(
@@ -689,25 +757,25 @@ mod local {
     ) -> Result<InstallReceipt> {
         let release = target(product)?;
         check_glibc(product)?;
-        let (root_file, parent) = open_root(product, root)?;
+        let root = InstallRoot::open(root)?;
+        root.unused(product)?;
         if expected.is_some() {
             ensure!(
                 fs::canonicalize(archive)? == archive,
                 "archive path must be canonical"
             );
         }
-        let (inspection, data) = read_verified(archive, release)?;
+        let (_, data) = read_verified(archive, release)?;
         ensure!(
-            expected.is_none_or(
-                |reviewed| *reviewed == binding(product, &parent, inspection.sha256.clone())
-            ),
+            expected.is_none_or(|reviewed| *reviewed == root.binding(release)),
             "reviewed root or archive differs"
         );
-        let stage = Stage::create(&root_file, product.binary())?;
-        stage.verify(root, &parent, &stage.name)?;
+        root.recheck()?;
+        let stage = Stage::create(&root.file, product.binary())?;
+        stage.verify(&root, &stage.name)?;
         let mut binary = stage.create_new(product.binary())?;
         extract_member(&data, release.member, &mut binary)?;
-        commit(root, &root_file, &parent, stage, binary, release, recheck)
+        commit(&root, stage, binary, release, recheck)
     }
 
     #[derive(serde::Deserialize)]
@@ -726,25 +794,24 @@ mod local {
 
     pub(super) fn observe(policy: &ObservationPolicy, release: Release) -> Status {
         let product = release.product;
-        if policy.validate().is_err()
-            || fs::canonicalize(&policy.root).ok().as_deref() != Some(policy.root.as_path())
-            || crate::owner::private_root(&policy.root).is_err()
-        {
+        if policy.validate().is_err() {
             return Status::new(product, Observation::Unavailable, None);
         }
-        let installed = policy.root.join(product.directory());
-        match fs::symlink_metadata(&installed) {
+        let Ok(root) = InstallRoot::open(&policy.root) else {
+            return Status::new(product, Observation::Unavailable, None);
+        };
+        let status = match at::statat(&root.file, product.directory(), AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => {
                 // Receipt matching is distinct from proving package provenance
                 // or runtime health. A local install may predate Manager.
-                let outcome = if receipt_matches(&installed, release).unwrap_or(false) {
+                let outcome = if receipt_matches(&root, release).unwrap_or(false) {
                     Observation::ReceiptMatches
                 } else {
                     Observation::ExistingUnverified
                 };
                 Status::new(product, outcome, None)
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            Err(rustix::io::Errno::NOENT) => {
                 if fs::canonicalize(&policy.archive).ok().as_deref()
                     != Some(policy.archive.as_path())
                     || inspect_expected(&policy.archive, release).is_err()
@@ -758,58 +825,61 @@ mod local {
                 }
             }
             Err(_) => Status::new(product, Observation::Unavailable, None),
+        };
+        if root.recheck().is_ok() {
+            status
+        } else {
+            Status::new(product, Observation::Unavailable, None)
         }
     }
 
-    fn receipt_matches(installed: &Path, release: Release) -> Result<bool> {
-        let root = installed.parent().context("missing install parent")?;
-        crate::owner::private_root(root)?;
-        let root_file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
-            .open(root)?;
-        let parent = root_file.metadata()?;
-        ensure!(
-            parent.uid() == crate::policy_edit::owner_uid() && same_directory(root, &parent)?,
-            "install parent changed"
-        );
+    pub(super) fn reconcile_install(
+        policy: &ObservationPolicy,
+        release: Release,
+        matches_review: impl FnOnce(&InstallBinding) -> Result<bool>,
+    ) -> Result<bool> {
+        let root = InstallRoot::open(&policy.root)?;
+        if !matches_review(&root.binding(release))? {
+            return Ok(false);
+        }
+        receipt_matches(&root, release)
+    }
+
+    fn receipt_matches(root: &InstallRoot<'_>, release: Release) -> Result<bool> {
+        let root_file = &root.file;
+        let uid = root.uid;
         let name = release.product.directory();
-        ensure!(installed == root.join(name), "wrong installation directory");
-        let directory = open_dir_at(&root_file, name)?;
+        let directory = open_dir_at(root_file, name)?;
         let metadata = directory.metadata()?;
         ensure!(
-            metadata.uid() == parent.uid() && relative_dir_matches(&root_file, name, &metadata)?,
+            metadata.uid() == uid && relative_dir_matches(root_file, name, &metadata)?,
             "not a private installation directory"
         );
-        let receipt = open_private_at(&directory, RECEIPT, 0o600, parent.uid())?;
+        let receipt = open_private_at(&directory, RECEIPT, 0o600, uid)?;
         ensure!(receipt.metadata()?.len() <= 4096, "receipt too large");
         let stored: StoredReceipt = serde_json::from_reader((&receipt).take(4097))?;
         ensure!(
             stored.release == release.product.version()
                 && stored.archive_sha256 == release.sha256
-                && stored.install_directory == installed
+                && stored.install_directory == root.path.join(name)
                 && stored.archive_verified
                 && stored.installed
                 && !stored.runtime_checked
                 && !stored.service_started,
             "wrong installation receipt"
         );
-        let mut binary =
-            open_private_at(&directory, release.product.binary(), 0o700, parent.uid())?;
+        let mut binary = open_private_at(&directory, release.product.binary(), 0o700, uid)?;
         let matches = binary_digest(&mut binary)? == (stored.binary_sha256, stored.binary_bytes);
         ensure!(
-            same_directory(root, &parent)?
-                && relative_dir_matches(&root_file, name, &metadata)?
-                && same_file(
-                    &receipt,
-                    &open_private_at(&directory, RECEIPT, 0o600, parent.uid())?
-                )?
+            relative_dir_matches(root_file, name, &metadata)?
+                && same_file(&receipt, &open_private_at(&directory, RECEIPT, 0o600, uid)?)?
                 && same_file(
                     &binary,
-                    &open_private_at(&directory, release.product.binary(), 0o700, parent.uid())?
+                    &open_private_at(&directory, release.product.binary(), 0o700, uid)?
                 )?,
             "installation directory or files changed during observation"
         );
+        root.recheck()?;
         Ok(matches)
     }
 
@@ -833,16 +903,6 @@ mod local {
             product.glibc_minor()
         );
         Ok(())
-    }
-
-    fn same_directory(path: &Path, previous: &fs::Metadata) -> Result<bool> {
-        let current = fs::symlink_metadata(path)?;
-        Ok(current.is_dir()
-            && current.dev() == previous.dev()
-            && current.ino() == previous.ino()
-            && current.uid() == previous.uid()
-            && current.mode() == previous.mode()
-            && current.mode() & 0o077 == 0)
     }
 
     // The input is a private copy of the exact pinned archive bytes. Never
@@ -899,16 +959,16 @@ mod local {
     }
 
     fn commit(
-        root: &Path,
-        root_file: &File,
-        parent: &fs::Metadata,
+        root: &InstallRoot<'_>,
         mut stage: Stage<'_>,
         mut binary: File,
         release: Release,
         recheck: impl FnOnce() -> Result<()>,
     ) -> Result<InstallReceipt> {
+        let root_file = &root.file;
+        let uid = root.uid;
         let product = release.product;
-        stage.verify(root, parent, &stage.name)?;
+        stage.verify(root, &stage.name)?;
         let (binary_sha256, binary_bytes) = binary_digest(&mut binary)?;
         binary.set_permissions(Permissions::from_mode(0o700))?;
         binary.sync_all()?;
@@ -917,7 +977,7 @@ mod local {
             archive_sha256: release.sha256.to_owned(),
             binary_sha256,
             binary_bytes,
-            install_directory: root.join(product.directory()),
+            install_directory: root.path.join(product.directory()),
             archive_verified: true,
             installed: true,
             runtime_checked: false,
@@ -932,18 +992,15 @@ mod local {
         // Recheck owner policy and then the exact directory and file bindings
         // immediately before the descriptor-relative no-replace publication.
         recheck()?;
-        stage.verify(root, parent, &stage.name)?;
+        stage.verify(root, &stage.name)?;
         ensure!(
             same_file(
                 &binary,
-                &open_private_at(&stage.file, product.binary(), 0o700, parent.uid())?,
-            )? && same_file(
-                &report,
-                &open_private_at(&stage.file, RECEIPT, 0o600, parent.uid())?,
-            )?,
+                &open_private_at(&stage.file, product.binary(), 0o700, uid)?,
+            )? && same_file(&report, &open_private_at(&stage.file, RECEIPT, 0o600, uid)?,)?,
             "staged installation files changed"
         );
-        stage.verify(root, parent, &stage.name)?;
+        stage.verify(root, &stage.name)?;
         at::renameat_with(
             root_file,
             stage.name.as_str(),
@@ -959,9 +1016,9 @@ mod local {
             .sync_all()
             .context("installation published; inspect receipt before retrying")?;
         stage
-            .verify(root, parent, product.directory())
+            .verify(root, product.directory())
             .context("installation published; directory binding changed")?;
-        let mut readback = open_private_at(&stage.file, product.binary(), 0o700, parent.uid())
+        let mut readback = open_private_at(&stage.file, product.binary(), 0o700, uid)
             .context("installation published; inspect receipt before retrying")?;
         ensure!(
             same_file(&binary, &readback)?
@@ -969,7 +1026,7 @@ mod local {
                     == (receipt.binary_sha256.clone(), receipt.binary_bytes),
             "installation published; binary readback differs"
         );
-        let report_readback = open_private_at(&stage.file, RECEIPT, 0o600, parent.uid())
+        let report_readback = open_private_at(&stage.file, RECEIPT, 0o600, uid)
             .context("installation published; inspect receipt before retrying")?;
         ensure!(
             same_file(&report, &report_readback)?,
@@ -986,15 +1043,12 @@ mod local {
         ensure!(
             same_file(
                 &binary,
-                &open_private_at(&stage.file, product.binary(), 0o700, parent.uid())?
-            )? && same_file(
-                &report,
-                &open_private_at(&stage.file, RECEIPT, 0o600, parent.uid())?
-            )?,
+                &open_private_at(&stage.file, product.binary(), 0o700, uid)?
+            )? && same_file(&report, &open_private_at(&stage.file, RECEIPT, 0o600, uid)?)?,
             "installation published; file bindings changed during readback"
         );
         stage
-            .verify(root, parent, product.directory())
+            .verify(root, product.directory())
             .context("installation published; directory binding changed")?;
         Ok(receipt)
     }
@@ -1040,14 +1094,13 @@ mod local {
             let moved = fixture.path().join("retained");
             fs::create_dir(&root)?;
             fs::set_permissions(&root, Permissions::from_mode(0o700))?;
-            let root_file = File::open(&root)?;
-            let parent = root_file.metadata()?;
+            let bound = InstallRoot::open(&root)?;
             let product = NativeProduct::Messaging;
-            let stage = Stage::create(&root_file, product.binary())?;
+            let stage = Stage::create(&bound.file, product.binary())?;
             let mut binary = stage.create_new(product.binary())?;
             binary.write_all(b"fixture")?;
             assert!(
-                commit(&root, &root_file, &parent, stage, binary, X86_64, || {
+                commit(&bound, stage, binary, X86_64, || {
                     fs::rename(&root, &moved)?;
                     fs::create_dir(&root)?;
                     fs::set_permissions(&root, Permissions::from_mode(0o700))?;
@@ -1068,13 +1121,12 @@ mod local {
             let moved = fixture.path().join("retained");
             fs::create_dir(&root)?;
             fs::set_permissions(&root, Permissions::from_mode(0o700))?;
-            let root_file = File::open(&root)?;
-            let parent = root_file.metadata()?;
+            let bound = InstallRoot::open(&root)?;
             fs::rename(&root, &moved)?;
             fs::create_dir(&root)?;
             fs::set_permissions(&root, Permissions::from_mode(0o700))?;
-            let stage = Stage::create(&root_file, NativeProduct::Messaging.binary())?;
-            assert!(stage.verify(&root, &parent, &stage.name).is_err());
+            let stage = Stage::create(&bound.file, NativeProduct::Messaging.binary())?;
+            assert!(stage.verify(&bound, &stage.name).is_err());
             assert_eq!(fs::read_dir(&root)?.count(), 0);
             assert_eq!(fs::read_dir(&moved)?.count(), 1);
             drop(stage);
@@ -1084,13 +1136,40 @@ mod local {
         }
 
         #[test]
+        fn install_parent_requires_the_same_physical_ancestors() -> Result<()> {
+            let fixture = tempfile::tempdir()?;
+            let ancestor = fixture.path().join("parent");
+            let previous = fixture.path().join("previous");
+            let path = ancestor.join("install");
+            fs::create_dir_all(&path)?;
+            fs::set_permissions(&path, Permissions::from_mode(0o700))?;
+            let bound = InstallRoot::open(&path)?;
+            fs::write(ancestor.join("unrelated"), b"not part of the binding")?;
+            bound.recheck()?;
+
+            fs::rename(&ancestor, &previous)?;
+            std::os::unix::fs::symlink(&previous, &ancestor)?;
+            assert!(InstallRoot::open(&path).is_err());
+            assert!(bound.recheck().is_err());
+
+            fs::remove_file(&ancestor)?;
+            fs::create_dir(&ancestor)?;
+            fs::rename(previous.join("install"), &path)?;
+            assert_eq!(
+                InstallRoot::open(&path)?.file.metadata()?.ino(),
+                bound.file.metadata()?.ino()
+            );
+            assert!(bound.recheck().is_err());
+            Ok(())
+        }
+
+        #[test]
         fn stage_rebind_does_not_write_or_remove_replacement() -> Result<()> {
             let root = tempfile::tempdir()?;
             fs::set_permissions(root.path(), Permissions::from_mode(0o700))?;
-            let root_file = File::open(root.path())?;
-            let parent = root_file.metadata()?;
+            let bound = InstallRoot::open(root.path())?;
             let product = NativeProduct::Messaging;
-            let stage = Stage::create(&root_file, product.binary())?;
+            let stage = Stage::create(&bound.file, product.binary())?;
             let mut binary = stage.create_new(product.binary())?;
             binary.write_all(b"fixture")?;
             let replacement = root.path().join(&stage.name);
@@ -1098,18 +1177,7 @@ mod local {
             fs::rename(&replacement, &retained)?;
             fs::create_dir(&replacement)?;
             fs::set_permissions(&replacement, Permissions::from_mode(0o700))?;
-            assert!(
-                commit(
-                    root.path(),
-                    &root_file,
-                    &parent,
-                    stage,
-                    binary,
-                    X86_64,
-                    || Ok(()),
-                )
-                .is_err()
-            );
+            assert!(commit(&bound, stage, binary, X86_64, || Ok(())).is_err());
             assert_eq!(fs::read_dir(&replacement)?.count(), 0);
             assert!(!root.path().join(product.directory()).exists());
             assert!(!retained.join(RECEIPT).exists());
@@ -1120,22 +1188,13 @@ mod local {
         fn commits_binary_and_receipt_without_replacement() -> Result<()> {
             let root = tempfile::tempdir()?;
             fs::set_permissions(root.path(), Permissions::from_mode(0o700))?;
-            let root_file = File::open(root.path())?;
-            let parent = root_file.metadata()?;
+            let bound = InstallRoot::open(root.path())?;
             let commit_fixture = |release: Release, bytes: &[u8]| -> Result<InstallReceipt> {
                 let product = release.product;
-                let stage = Stage::create(&root_file, product.binary())?;
+                let stage = Stage::create(&bound.file, product.binary())?;
                 let mut binary = stage.create_new(product.binary())?;
                 binary.write_all(bytes)?;
-                commit(
-                    root.path(),
-                    &root_file,
-                    &parent,
-                    stage,
-                    binary,
-                    release,
-                    || Ok(()),
-                )
+                commit(&bound, stage, binary, release, || Ok(()))
             };
             let product = NativeProduct::Messaging;
             let receipt = commit_fixture(X86_64, b"test binary")?;
@@ -1146,7 +1205,7 @@ mod local {
                 b"test binary"
             );
             let receipt_before = fs::read(receipt.install_directory.join(RECEIPT))?;
-            assert!(receipt_matches(&receipt.install_directory, X86_64)?);
+            assert!(receipt_matches(&bound, X86_64)?);
             assert!(commit_fixture(X86_64, b"different binary").is_err());
             assert_eq!(
                 fs::read(receipt.install_directory.join(product.binary()))?,
@@ -1168,16 +1227,25 @@ mod local {
                 let other = commit_fixture(release, b"other product binary")?;
                 assert_ne!(other.install_directory, receipt.install_directory);
                 assert_eq!(other.release, release.product.version());
-                assert!(receipt_matches(&other.install_directory, release)?);
-                assert!(receipt_matches(&other.install_directory, X86_64).is_err());
+                assert!(receipt_matches(&bound, release)?);
+                assert!(
+                    receipt_matches(
+                        &bound,
+                        Release {
+                            sha256: X86_64.sha256,
+                            ..release
+                        }
+                    )
+                    .is_err()
+                );
                 assert!(commit_fixture(release, b"replacement").is_err());
             }
-            assert!(receipt_matches(&receipt.install_directory, X86_64)?);
+            assert!(receipt_matches(&bound, X86_64)?);
             fs::write(
                 receipt.install_directory.join(product.binary()),
                 b"tampered",
             )?;
-            assert!(!receipt_matches(&receipt.install_directory, X86_64)?);
+            assert!(!receipt_matches(&bound, X86_64)?);
             Ok(())
         }
     }

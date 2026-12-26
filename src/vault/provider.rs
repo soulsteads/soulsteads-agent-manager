@@ -333,6 +333,52 @@ impl Drop for Proxy {
     }
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn loopback_proxy_url_carries_the_live_authentication() {
+    let mut policy: Policy = toml::from_str(
+        r#"
+id = "fixture"
+label = "Fixture"
+kind = "vaultwarden"
+origin = "https://vault.example"
+address = "127.0.0.1"
+account_id = "11111111-2222-4333-8444-555555555555"
+cli = "/fixture/cli"
+cli_sha256 = "unused"
+"#,
+    )
+    .expect("valid fixture shape");
+    policy.authority = "vault.example:443".into();
+    policy.destination = Some(SocketAddr::from(([127, 0, 0, 1], 9)));
+    let (_stop, stop) = watch::channel(());
+    let Ok(proxy) = Proxy::open(&policy, stop).await else {
+        panic!("open loopback proxy");
+    };
+    let url = Url::parse(&proxy.url).expect("valid proxy URL");
+    assert_eq!(url.scheme(), "http");
+    assert_eq!(url.host_str(), Some("127.0.0.1"));
+    assert_eq!(url.username(), "manager");
+    let password = url.password().expect("runtime proxy password");
+    assert_eq!(password.len(), 32);
+    let authorization = STANDARD.encode(format!("{}:{password}", url.username()));
+    let mut client = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, url.port().unwrap()))
+        .await
+        .expect("connect to fixture proxy");
+    client
+        .write_all(format!("CONNECT vault.example:443 HTTP/1.1\r\nProxy-Authorization: Basic {authorization}\r\n\r\n").as_bytes())
+        .await
+        .expect("send CONNECT");
+    let expected = b"HTTP/1.1 200 Connection established\r\n\r\n";
+    let mut actual = vec![0; expected.len()];
+    timeout(Duration::from_secs(2), client.read_exact(&mut actual))
+        .await
+        .expect("proxy replied")
+        .expect("read CONNECT response");
+    assert_eq!(actual, expected);
+    // Close without sending a TLS record; no upstream connection is attempted.
+}
+
 impl Proxy {
     async fn open(policy: &Policy, mut stop: watch::Receiver<()>) -> Result<Self, Error> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -343,6 +389,12 @@ impl Proxy {
             .map_err(|_| Error::ProviderUnavailable)?
             .port();
         let token = Uuid::new_v4().simple().to_string();
+        let mut url = Url::parse(&format!("http://127.0.0.1:{port}"))
+            .map_err(|_| Error::ProviderUnavailable)?;
+        url.set_username("manager")
+            .map_err(|_| Error::ProviderUnavailable)?;
+        url.set_password(Some(&token))
+            .map_err(|_| Error::ProviderUnavailable)?;
         let authorizer = format!("Basic {}", STANDARD.encode(format!("manager:{token}")));
         let allowed = policy.authority.clone();
         let destination = policy.destination.ok_or(Error::ProviderUnavailable)?;
@@ -365,7 +417,7 @@ impl Proxy {
             }
         });
         Ok(Self {
-            url: format!("http://manager:{token}@127.0.0.1:{port}"),
+            url: url.into(),
             task,
         })
     }

@@ -8,6 +8,9 @@ Requires Bubblewrap with unprivileged namespaces, OpenSSH (sshd usable as the
 current UID), Git, Python 3, and the two built/installed executables. Bubblewrap
 provides loopback-only networking and a private PID namespace; only the temporary
 fixture directory is writable on the host. This does not run any agent harness.
+Set WORKBOARD_ARCHIVE to a pinned official release archive to add SSH install
+acceptance. Set WORKBOARD_BROWSER_NODE, NODE_PATH and CHROMIUM_BIN as well to
+confirm the install from Manager's Software view using Playwright.
 """
 
 from contextlib import ExitStack, contextmanager
@@ -214,6 +217,9 @@ ssh = '{ALIAS}'
     host_key = (root / "host.pub").read_text().split()[:2]
     client_key = (root / "client.pub").read_text().split()[:2]
     forced = shlex.join([str(manager), "node", str(root / "remote.toml")])
+    if "WORKBOARD_ARCHIVE" in os.environ and not old_manager:
+        forced = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()),
+                             "--workboard-ssh-helper", str(root), str(manager)])
     if old_manager:
         legacy = shlex.join([str(old_manager), "node", str(root / "remote.toml")])
         dispatch = root / "test-helper"
@@ -318,6 +324,8 @@ def exercise(root):
             require(len(history) == 1 and all(history[0].get(k) == v for k, v in
                     dict(intent, outcome="passed").items()), "wrong local Activity receipt")
             require(calls.read_text() == "verify\n", "expected one credential-free native invocation")
+            if "WORKBOARD_ARCHIVE" in os.environ:
+                exercise_workboard(root, manager, url, token)
         local, _ = fleet(url, token, remote_online=False)
         require(local == baseline, "disconnect changed local inventory")
 
@@ -329,6 +337,145 @@ def exercise(root):
         require(api(url, token, "history") == history and calls.read_text() == "verify\n",
                 "duplicate ticket changed Activity or repeated the native check")
     verify_workers_stopped()
+
+
+def exercise_workboard(root, manager, url, key):
+    archive = Path(os.environ["WORKBOARD_ARCHIVE"])
+    staged = root / archive.name
+    shutil.copyfile(archive, staged)
+    installed = root / "installed"
+    installed.mkdir(mode=0o700)
+    policy = root / "remote.toml"
+    original = policy.read_text()
+    grant = f"""
+inspect = true
+install = true
+archive = {quoted(staged)}
+root = {quoted(installed)}
+"""
+    route = "native-install/fixture-remote/workboard"
+    owner = api(url, key, "owner/legacy-login", {})["session"]
+    policy.write_text(original + "\n[native_install.workboard]\n" + grant)
+    require(api(url, owner, route)["outcome"] == "not_enrolled",
+            "a local install grant must not authorize SSH installs")
+    policy.write_text(original + "\n[workboard_ssh_install]\n" + grant)
+    run("read-only Workboard policy check", [manager, "check-policy", "fixture-remote", policy])
+    before = api(url, owner, route)
+    require(before["outcome"] == "archive_verified" and before["install_granted"],
+            "the staged Workboard release was not admitted")
+    api(url, key, route + "/preview", {}, status=401)
+    api(url, owner, route + "/preview", {"root": str(installed)}, status=422)
+    api(url, owner, "native-install/fixture-remote/router", status=403)
+    preview = api(url, owner, route + "/preview", {})
+    confirm = {"ticket": preview["ticket"], "release": preview["release"]}
+    require(preview["release"] == before["release"] == "v0.5.0"
+            and preview["archive_sha256"] == before["archive_sha256"], "wrong release preview")
+    require(preview.get("install_directory") == str(installed / "soulsteads-agent-workboard-v0.5.0"),
+            "preview did not identify the exact SSH installation directory")
+    require("install_directory" not in before, "status disclosed the owner-only review path")
+    api(url, owner, route + "/confirm", dict(confirm, install_directory=str(installed)), status=422)
+    require(not list(installed.iterdir()), "preview published files")
+    # A change on the host invalidates the review, even for an active owner.
+    policy.write_text(policy.read_text().replace("install = true", "install = false"))
+    require(api(url, owner, route + "/confirm", confirm)["outcome"] == "unconfirmed",
+            "revoked grant was not fenced")
+    require(not list(installed.iterdir()), "revoked grant published files")
+    api(url, owner, route + "/confirm", confirm, status=409)
+    policy.write_text(original + "\n[workboard_ssh_install]\n" + grant)
+    # Keep the policy bytes and archive pin unchanged; replacing the reviewed
+    # parent directory must still invalidate a confirmation.
+    preview = api(url, owner, route + "/preview", {})
+    confirm = {"ticket": preview["ticket"], "release": preview["release"]}
+    installed.rename(root / "previous-install-root")
+    installed.mkdir(mode=0o700)
+    require(api(url, owner, route + "/confirm", confirm)["outcome"] == "unconfirmed",
+            "a different install directory identity was admitted")
+    require(not list(installed.iterdir()) and not list((root / "previous-install-root").iterdir()),
+            "stale review published files")
+    def browser(*destinations):
+        fixture = Path(__file__).with_name("workboard-ssh-install.cjs")
+        result = subprocess.run([binary("WORKBOARD_BROWSER_NODE"), fixture, url, root, *destinations],
+                                env=dict(os.environ, TMPDIR="/tmp"), timeout=60, check=False)
+        require(result.returncode == 0, "Chromium SSH install failed")
+
+    if "WORKBOARD_BROWSER_NODE" in os.environ:
+        browser()
+        print("PASS: Chromium canceled, confirmed, and read back the remote Workboard install")
+    else:
+        preview = api(url, owner, route + "/preview", {})
+        confirm = {"ticket": preview["ticket"], "release": preview["release"]}
+        require(api(url, owner, route + "/confirm", confirm)["outcome"] == "installed",
+                "pinned SSH install did not confirm")
+        api(url, owner, route + "/confirm", confirm, status=409)
+    board = installed / "soulsteads-agent-workboard-v0.5.0"
+    receipt = json.loads((board / "install-receipt.json").read_text())
+    require(receipt["archive_sha256"] == before["archive_sha256"]
+            and receipt["installed"] and not receipt["service_started"]
+            and not receipt["runtime_checked"], "incorrect install receipt")
+    require(api(url, owner, route)["outcome"] == "receipt_matches", "SSH receipt readback failed")
+    version = run("published Workboard version", [board / "soulsteads-workboard", "--version"])
+    require("0.5.0" in version.stdout, "wrong installed version")
+    require(list(installed.iterdir()) == [board], "duplicate receipt or staged files remain")
+
+    def enrolled_at(parent):
+        return original + "\n[workboard_ssh_install]\n" + grant.replace(quoted(installed), quoted(parent))
+
+    for mode, expected in [("same", "receipt_matches"), ("switch", "unconfirmed")]:
+        attempted = root / ("attempted-" + mode)
+        attempted.mkdir(mode=0o700)
+        policy.write_text(enrolled_at(attempted))
+        replacement = root / "replacement"
+        if mode == "switch":
+            replacement.mkdir(mode=0o700)
+            (root / "next-policy.toml").write_text(enrolled_at(replacement))
+        (root / "drop-ack").touch()
+        review = api(url, owner, route + "/preview", {})
+        confirm = {"ticket": review["ticket"], "release": review["release"]}
+        result = api(url, owner, route + "/confirm", confirm)
+        require(result["outcome"] == expected and not (root / "drop-ack").exists(),
+                "lost install reply was not reconciled against the reviewed binding")
+        require(review.get("install_directory") == str(attempted / board.name)
+                and result.get("install_directory") == review["install_directory"],
+                "lost reply did not preserve the originally reviewed installation directory")
+        require((attempted / board.name / "install-receipt.json").is_file(), "no receipt at attempted destination")
+        api(url, owner, route + "/confirm", confirm, status=409)
+        if mode == "switch":
+            require(not list(replacement.iterdir()) and api(url, owner, route)["outcome"] == "archive_verified",
+                    "changed grant is not a separate empty install destination")
+    if "WORKBOARD_BROWSER_NODE" in os.environ:
+        attempted, replacement = root / "browser attempted", root / "browser replacement"
+        for parent in (attempted, replacement):
+            parent.mkdir(mode=0o700)
+        policy.write_text(enrolled_at(attempted))
+        (root / "next-policy.toml").write_text(enrolled_at(replacement))
+        (root / "drop-ack").touch()
+        browser(attempted / board.name, replacement / board.name)
+        require((attempted / board.name / "install-receipt.json").is_file()
+                and not list(replacement.iterdir()) and not (root / "drop-ack").exists(),
+                "browser recovery did not leave the receipt at the original destination")
+        print("PASS: Chromium retained the original directory after the grant switched and both replies were lost")
+    policy.write_text(original)
+    print("PASS: owner and node grants, pinned staged Workboard over restricted SSH, and exact lost-reply reconciliation")
+
+
+def workboard_ssh_helper(root, manager):
+    # Run the real node helper, then simulate a lost acknowledgement after its
+    # successful publication. Only the test harness can inject this fault.
+    payload = sys.stdin.buffer.read(4097)
+    policy = root / "remote.toml"
+    result = subprocess.run([manager, "node", policy], input=payload, stdout=subprocess.PIPE,
+                            timeout=45, check=False)
+    marker = root / "drop-ack"
+    if result.returncode == 0 and marker.is_file():
+        reply = json.loads(result.stdout)
+        if (reply.get("result") or {}).get("type") == "installed":
+            marker.unlink()
+            replacement = root / "next-policy.toml"
+            if replacement.is_file():
+                replacement.replace(policy)
+            return 1
+    sys.stdout.buffer.write(result.stdout)
+    return result.returncode
 
 
 def exercise_hermes(root):
@@ -389,6 +536,16 @@ def run_isolated():
                    XDG_CONFIG_HOME=SANDBOX / "config", XDG_CACHE_HOME=SANDBOX / "cache",
                    XDG_DATA_HOME=SANDBOX / "data", XDG_STATE_HOME=SANDBOX / "state",
                    MANAGER_BIN=manager, SOULSTEADS_BIN=cli, PYTHONNOUSERSITE="1", GIT_CONFIG_NOSYSTEM="1")
+        if "WORKBOARD_ARCHIVE" in os.environ:
+            archive = Path(os.environ["WORKBOARD_ARCHIVE"])
+            require(archive.is_absolute() and archive.is_file(), "set WORKBOARD_ARCHIVE to an absolute file path")
+            env["WORKBOARD_ARCHIVE"] = str(archive)
+            if "WORKBOARD_BROWSER_NODE" in os.environ:
+                env["WORKBOARD_BROWSER_NODE"] = binary("WORKBOARD_BROWSER_NODE")
+                env["CHROMIUM_BIN"] = binary("CHROMIUM_BIN")
+                node_path = Path(os.environ.get("NODE_PATH", ""))
+                require(node_path.is_absolute() and node_path.is_dir(), "set NODE_PATH to the Playwright module directory")
+                env["NODE_PATH"] = node_path
         browser_mode = "HERMES_NODE_BIN" in os.environ
         if browser_mode:
             for name in ("CHROMIUM", "HERMES_NODE_BIN", "MANAGER_BROWSER", "NODE_PATH",
@@ -409,6 +566,10 @@ def run_isolated():
                 args.extend(["--symlink", os.readlink(link), link])
         else:
             args.extend(["--ro-bind", "/", "/"])
+        if "WORKBOARD_ARCHIVE" in env:
+            # OpenSSH does not pass TMPDIR to the forced helper. Give its
+            # archive extraction a private system temp directory in the sandbox.
+            args.extend(["--tmpfs", "/tmp"])
         args.extend(["--tmpfs", "/mnt", "--bind", root, SANDBOX,
                 "--proc", "/proc", "--dev", "/dev",
                 "--tmpfs", "/etc/ssh", "--tmpfs", "/run", "--dir", "/run/sshd",
@@ -442,6 +603,8 @@ if __name__ == "__main__":
             exercise(Path(sys.argv[2]))
         elif len(sys.argv) == 3 and sys.argv[1] == "--hermes":
             exercise_hermes(Path(sys.argv[2]))
+        elif len(sys.argv) == 4 and sys.argv[1] == "--workboard-ssh-helper":
+            sys.exit(workboard_ssh_helper(Path(sys.argv[2]), Path(sys.argv[3])))
         else:
             require(len(sys.argv) == 1, "see module docstring for usage")
             run_isolated()
