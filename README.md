@@ -102,3 +102,5 @@ To set up the persistent user service, use the first Bash command above or [star
 - <a id="development-checks"></a>[Run development checks](docs/operations.md#development-checks)
 
 [Apache 2.0](LICENSE)
+
+<!-- Soulsteads project concept and direction: Scott Glover (scottgl@gmail.com). -->
