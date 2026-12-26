@@ -38,6 +38,39 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Verify read-only administrator policy as the unprivileged runner
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          # Only this fresh, disposable /var/lib directory is provisioned.
+          # No /etc writes or system services; test process remains non-root.
+          fixture=$(sudo mktemp -d /var/lib/manager-admin-policy-qa.XXXXXXXX)
+          log=$(mktemp "$RUNNER_TEMP/manager-admin-policy.XXXXXXXX")
+          trap 'sudo rm -rf -- "$fixture"; rm -f -- "$log"' EXIT
+          group=$(id -g)
+          sudo chown "0:$group" "$fixture"
+          sudo chmod 0750 "$fixture"
+          sudo install -d -o 0 -g "$group" -m 0750 "$fixture/nested" "$fixture/writable-dir"
+          for name in policy.toml nested/policy.toml writable-dir/policy.toml writable.toml public.toml linked.toml; do
+            printf 'synthetic policy\n' | sudo tee "$fixture/$name" >/dev/null
+            sudo chown "0:$group" "$fixture/$name"
+            sudo chmod 0640 "$fixture/$name"
+          done
+          sudo chmod 1770 "$fixture/writable-dir"
+          sudo chmod 0660 "$fixture/writable.toml"
+          sudo chmod 0644 "$fixture/public.toml"
+          sudo cp "$fixture/policy.toml" "$fixture/foreign.toml"
+          sudo chown "$(id -u):$group" "$fixture/foreign.toml"
+          sudo chmod 0640 "$fixture/foreign.toml"
+          sudo ln "$fixture/linked.toml" "$fixture/hard-alias.toml"
+          sudo ln -s policy.toml "$fixture/symlink.toml"
+          sudo ln -s nested "$fixture/directory-alias"
+          before=$(sha256sum "$fixture/policy.toml" "$fixture/nested/policy.toml")
+          MANAGER_ADMIN_POLICY_FIXTURE="$fixture" cargo test --locked --bin soulsteads-agent-manager admin_static::tests::real_root_owned_policy_is_read_only_for_service_account -- --ignored --exact | tee "$log"
+          grep -Fx 'test admin_static::tests::real_root_owned_policy_is_read_only_for_service_account ... ok' "$log"
+          test "$before" = "$(sha256sum "$fixture/policy.toml" "$fixture/nested/policy.toml")"
       - run: cargo build --locked
       - run: python3 tests/fleet.py
       - run: python3 tests/owner_cli.py
