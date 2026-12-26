@@ -4,6 +4,7 @@ use crate::hermes::{Discovery, Review};
 use crate::node::{
     INVENTORY_PROBE_BUDGET, MAX_INVENTORY_RESOURCES, Reply, Request, read_regular_file, valid,
 };
+use crate::paths::ManagerPaths;
 use crate::skillstore_install::{
     Operation as InstallOperation, Outcome as InstallOutcome, Reply as InstallReply,
 };
@@ -172,11 +173,11 @@ pub(crate) fn valid_public_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
 impl Fleet {
-    pub fn load(root: &Path) -> Result<Self> {
-        let file = read_regular_file(&root.join("fleet.toml"), "fleet.toml")?;
+    pub fn load(paths: &ManagerPaths) -> Result<Self> {
+        let file = read_regular_file(&paths.config().join("fleet.toml"), "fleet.toml")?;
         let mut fleet: Self =
             toml::from_str(&file).map_err(|_| anyhow::anyhow!("invalid fleet.toml"))?;
-        for entry in crate::enrollment::read(root)? {
+        for entry in crate::enrollment::read(paths.state())? {
             fleet.add_enrollment(&entry)?;
         }
         fleet.validate()?;
@@ -284,7 +285,7 @@ impl Machine {
 
     pub async fn skillstore_install(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         request: InstallOperation,
     ) -> Result<InstallReply> {
@@ -296,7 +297,7 @@ impl Machine {
         };
         let bytes = self
             .exchange(
-                root,
+                paths,
                 access,
                 Request::SkillstoreInstall {
                     node: self.id.clone(),
@@ -329,7 +330,7 @@ impl Machine {
 
     pub(crate) async fn workboard_install(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         request: crate::node::workboard_install::Operation,
     ) -> Result<crate::node::workboard_install::Outcome> {
@@ -346,7 +347,7 @@ impl Machine {
         };
         let bytes = self
             .exchange(
-                root,
+                paths,
                 access,
                 Request::WorkboardInstall {
                     node: self.id.clone(),
@@ -365,7 +366,7 @@ impl Machine {
 
     pub async fn hermes_skillstore_plugin(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         profile: Review,
         request: crate::hermes_skillstore_plugin::Operation,
@@ -380,7 +381,7 @@ impl Machine {
             request,
         };
         let bytes = self
-            .exchange(root, access, req, Duration::from_secs(12))
+            .exchange(paths, access, req, Duration::from_secs(12))
             .await?;
         let reply: crate::hermes_skillstore_plugin::Reply = serde_json::from_slice(&bytes)?;
         ensure!(
@@ -392,14 +393,22 @@ impl Machine {
 
     async fn exchange(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         req: Request,
         deadline: Duration,
     ) -> Result<Vec<u8>> {
         #[cfg(feature = "vault")]
         if let Some(target) = &self.vault_ssh {
-            return crate::vault::ssh_exchange(root, access, &self.id, target, req, deadline).await;
+            return crate::vault::ssh_exchange(
+                paths.state(),
+                access,
+                &self.id,
+                target,
+                req,
+                deadline,
+            )
+            .await;
         }
         #[cfg(not(feature = "vault"))]
         self.admit_effect(access)?;
@@ -409,7 +418,7 @@ impl Machine {
             cmd
         } else {
             let mut cmd = Command::new("/usr/bin/ssh");
-            cmd.arg("-F").arg(root.join("ssh_config")).args([
+            cmd.arg("-F").arg(paths.config().join("ssh_config")).args([
                 "-T",
                 "-oBatchMode=yes",
                 "-oForwardAgent=no",
@@ -429,10 +438,15 @@ impl Machine {
         exchange_child(spawn_exchange(&mut cmd)?, req, deadline).await
     }
 
-    pub async fn call(&self, root: &Path, access: Access<'_>, req: Request) -> Result<Reply> {
+    pub async fn call(
+        &self,
+        paths: &ManagerPaths,
+        access: Access<'_>,
+        req: Request,
+    ) -> Result<Reply> {
         let inventory = matches!(req, Request::Inventory { .. });
         let bytes = self
-            .exchange(root, access, req, rpc_timeout(inventory))
+            .exchange(paths, access, req, rpc_timeout(inventory))
             .await?;
         let reply: Reply = serde_json::from_slice(&bytes)?;
         ensure!(
@@ -458,12 +472,16 @@ impl Machine {
         Ok(reply)
     }
 
-    pub async fn storage(&self, root: &Path, access: Access<'_>) -> Result<crate::disk::Reply> {
+    pub async fn storage(
+        &self,
+        paths: &ManagerPaths,
+        access: Access<'_>,
+    ) -> Result<crate::disk::Reply> {
         let budget = Duration::from_secs(if self.ssh.is_some() { 9 } else { 3 });
         let request = Request::Storage {
             node: self.id.clone(),
         };
-        let bytes = self.exchange(root, access, request, budget).await?;
+        let bytes = self.exchange(paths, access, request, budget).await?;
         let reply: crate::disk::Reply = serde_json::from_slice(&bytes)?;
         ensure!(reply.valid_for(&self.id), "invalid storage response");
         Ok(reply)
@@ -471,7 +489,7 @@ impl Machine {
 
     pub async fn hermes_plugins(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         resource: &str,
         operation: crate::hermes_plugins::Operation,
@@ -485,7 +503,7 @@ impl Machine {
             request: operation.clone(),
         };
         let bytes = self
-            .exchange(root, access, request, Duration::from_secs(24))
+            .exchange(paths, access, request, Duration::from_secs(24))
             .await?;
         let reply: crate::hermes_plugins::Reply = serde_json::from_slice(&bytes)?;
         ensure!(
@@ -497,7 +515,7 @@ impl Machine {
 
     pub async fn discover_hermes(
         &self,
-        root: &Path,
+        paths: &ManagerPaths,
         access: Access<'_>,
         review: Option<Review>,
     ) -> Result<Discovery> {
@@ -506,7 +524,7 @@ impl Machine {
             review: review.clone(),
         };
         let bytes = self
-            .exchange(root, access, req, Duration::from_secs(12))
+            .exchange(paths, access, req, Duration::from_secs(12))
             .await?;
         let reply: Discovery = serde_json::from_slice(&bytes)?;
         ensure!(

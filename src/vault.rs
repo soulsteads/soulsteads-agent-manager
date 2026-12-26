@@ -119,11 +119,11 @@ pub(crate) struct Snapshot {
 
 #[cfg(not(feature = "vault"))]
 impl Vault {
-    pub fn configured(_: &std::path::Path) -> anyhow::Result<Self> {
+    pub fn configured(_: &crate::paths::ManagerPaths) -> anyhow::Result<Self> {
         Ok(Self)
     }
 
-    pub fn check(_: &std::path::Path) -> anyhow::Result<()> {
+    pub fn check(_: &crate::paths::ManagerPaths) -> anyhow::Result<()> {
         Ok(())
     }
 

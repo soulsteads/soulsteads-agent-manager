@@ -214,18 +214,18 @@ impl Vault {
         }
     }
 
-    pub fn configured(root: &Path) -> anyhow::Result<Self> {
-        let mut vault = Self::new(root);
-        vault.providers = super::provider::load(root)?;
+    pub fn configured(paths: &crate::paths::ManagerPaths) -> anyhow::Result<Self> {
+        let mut vault = Self::new(paths.state());
+        vault.providers = super::provider::load(paths.config())?;
         vault.provider_runtime =
-            super::provider::Runtime::prepare(root, !vault.providers.is_empty())
+            super::provider::Runtime::prepare(paths.state(), !vault.providers.is_empty())
                 .ok()
                 .flatten();
         Ok(vault)
     }
 
-    pub fn check(root: &Path) -> anyhow::Result<()> {
-        super::provider::load(root).map(|_| ())
+    pub fn check(paths: &crate::paths::ManagerPaths) -> anyhow::Result<()> {
+        super::provider::load(paths.config()).map(|_| ())
     }
 
     fn connection(&self, create: bool) -> Result<Option<Connection>> {
@@ -899,6 +899,26 @@ fn keygen(args: &[&str], value: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_vault_uses_separate_state_and_provider_paths() -> anyhow::Result<()> {
+        let (_dir, paths) = crate::paths::split_fixture()?;
+        std::fs::write(paths.state().join("vault-providers.toml"), "not config")?;
+        Vault::check(&paths)?;
+        let vault = Vault::configured(&paths)?;
+        assert_eq!(vault.path, paths.state().join("vault.db"));
+        assert!(vault.providers.is_empty());
+        assert!(!vault.path.exists());
+        assert!(!paths.config().join("vault.db").exists());
+        // Invalid selected config cannot be rescued by a valid state decoy.
+        std::fs::write(paths.state().join("vault-providers.toml"), "provider = []")?;
+        crate::paths::private_fixture_file(
+            &paths.config().join("vault-providers.toml"),
+            b"invalid static policy",
+        )?;
+        assert!(Vault::check(&paths).is_err());
+        Ok(())
+    }
 
     #[test]
     fn requests_reject_unknown_secret_fields() {
