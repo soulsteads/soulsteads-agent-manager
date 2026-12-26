@@ -503,7 +503,10 @@ def test_documented_download():
 
 
 def test_cli_release():
-    with tempfile.TemporaryDirectory() as tmp:
+    # A root-owned sticky /tmp is a valid download scratch location but not an
+    # install-path ancestor. Exercise the default under the runner’s private home.
+    parent = Path(os.environ.get("RUNNER_TEMP") or str(Path.home())).resolve()
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
         home = Path(tmp).resolve()
         scratch = home / 'scratch'
         scratch.mkdir(mode=0o700)
