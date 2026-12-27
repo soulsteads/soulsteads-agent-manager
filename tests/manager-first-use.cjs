@@ -5,7 +5,7 @@
 // NODE_PATH. Run from a trusted checkout as an ordinary user. No fixture API stub.
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
-const { createHash, randomBytes } = require("node:crypto");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
 const { createInterface } = require("node:readline");
@@ -149,7 +149,47 @@ async function main() {
       await card.getByText("Installed binary matches its recorded receipt.", { exact: false }).waitFor();
       await card.getByText(item.label === "Harness" ? "Runtime: no process or service is started by this installation." : "Service and app readiness: not checked by the installer.", { exact: true }).waitFor();
       assert.equal(receipt.runtime_checked, false);
+      const guide = card.getByRole("link", { name: `Set up the installed ${item.label} ${item.release}`, exact: true });
+      const anchor = item.label === "Messaging" ? "use-the-installed-messaging-v070" : "use-the-installed-harness-v020";
+      assert.equal(await guide.getAttribute("href"), `https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#${anchor}`);
+      assert.equal(await card.getByRole("link", { name: /^Setup and usage for/ }).count(), 0);
     }
+    stage = "receipt-specific Workspace registration plan";
+    await page.getByRole("button", { name: "Check local Messaging install" }).click();
+    await page.getByRole("button", { name: "Plan Workspace registration", exact: true }).waitFor();
+    const policyBeforePlan = digest(join(root, "local.toml"));
+    const fleetBeforePlan = digest(join(root, "fleet.toml"));
+    const writes = [];
+    const recordWrite = request => { if (request.method() === "POST") writes.push(new URL(request.url()).pathname); };
+    page.on("request", recordWrite);
+    await page.getByRole("button", { name: "Plan Workspace registration", exact: true }).click();
+    const setup = page.locator("#content");
+    const field = name => setup.getByLabel(name, { exact: true });
+    assert.equal(await field("Task").inputValue(), "register");
+    assert.equal(await field("Machine registration").inputValue(), "existing");
+    assert.equal(await field("Machine ID").inputValue(), "local");
+    assert.equal(await field("Component").inputValue(), "messaging");
+    assert.equal(await field("Node policy file").inputValue(), "");
+    assert.equal(await field("Resource ID").inputValue(), "");
+    assert.equal(await field("Native web URL (optional)").inputValue(), "");
+    await field("Resource ID").fill("planned-workspace");
+    await field("Node policy file").fill(join(root, "local.toml"));
+    await field("Loopback TCP port").fill(String(port));
+    await field("Native web URL (optional)").fill(workspaceOrigin + "/chat");
+    await page.getByRole("button", { name: "Build instructions", exact: true }).click();
+    await setup.getByText("Provide the configured Private Workspace origin (not the old /chat page or a health endpoint).", { exact: true }).waitFor();
+    await field("Native web URL (optional)").fill(workspaceOrigin + "/");
+    await page.getByRole("button", { name: "Build instructions", exact: true }).click();
+    const blocks = await setup.locator("#plan pre").allTextContents();
+    assert.equal(blocks.length, 2);
+    assert.match(blocks[0], /id = "planned-workspace"\nkind = "messaging"/);
+    assert.doesNotMatch(blocks[0], /\b(cli|control|unit)\s*=/);
+    assert.match(blocks[1], /embed = false/);
+    assert.doesNotMatch(blocks[1], /\[\[machine\]\]/);
+    assert.equal(digest(join(root, "local.toml")), policyBeforePlan);
+    assert.equal(digest(join(root, "fleet.toml")), fleetBeforePlan);
+    assert.deepEqual(writes, []);
+    page.off("request", recordWrite);
     // The owner still has to configure and start the installed product manually.
     // This boundary is intentional until a reviewed managed-setup adapter exists.
     stage = "owner-manual native configuration";
@@ -161,6 +201,53 @@ async function main() {
     write(manifest, JSON.stringify({ stateDir: agentState, agents: [{ id: "reader", config: { acp: { defaultBackend: "soulsteads", backends: { soulsteads: { command: harness, args: ["--config", hc, "--home", harnessState, "acp"], agentHome: project } } } } }], privateWorkspace: { directory: workspace, owner: "fixture", origin: workspaceOrigin, browserLogin: true, agents: ["reader"] } }));
     const accessKey = run(messaging, ["workspace", "issue-key", "--directory", workspace], env, root);
     run(messaging, ["--check-config", "--config", manifest], env, root);
+    // The fixture owner explicitly stages the existing resource's native-check grant.
+    // A similar resource sees the same file but has no executable grant.
+    stage = "owner-reviewed native configuration check";
+    const activePolicy = join(root, "local.toml");
+    const stagedPolicy = join(root, "local.toml.staged");
+    const originalPolicy = readFileSync(activePolicy, "utf8");
+    const oldResource = `id='chat'\nkind='messaging'\nport=${port}`;
+    assert(originalPolicy.includes(oldResource));
+    const proposal = originalPolicy.replace(oldResource, oldResource + `\npath=${JSON.stringify(manifest)}\ncli=${JSON.stringify(messaging)}`)
+      + `\n[[resource]]\nid='chat-shadow'\nkind='messaging'\npath=${JSON.stringify(manifest)}\n`;
+    write(stagedPolicy, proposal);
+    run(manager, ["check-policy", "local", stagedPolicy], env, root);
+    assert.equal(readFileSync(activePolicy, "utf8"), originalPolicy);
+    write(activePolicy, proposal); // Disposable host owner applies its reviewed policy, not the browser.
+    run(manager, ["check-inventory", root, "--port", new URL(managerOrigin).port], env, root);
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    const inventoryReady = page.waitForResponse(response => response.url() === managerOrigin + "/api/fleet");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const inventory = await inventoryReady;
+    assert.equal(inventory.status(), 200);
+    const actualOwner = inventory.request().headers().authorization;
+    const local = (await inventory.json()).find(machine => machine.id === "local");
+    const shadow = local.resources.find(resource => resource.id === "chat-shadow");
+    assert.deepEqual(shadow.actions, []);
+    const refused = await page.request.post(managerOrigin + "/api/act", { headers: { Authorization: actualOwner, Origin: managerOrigin },
+      data: { ticket: randomUUID(), node: "local", id: shadow.id, revision: shadow.revision, action: "check" } });
+    assert.equal(refused.status(), 200); assert.equal((await refused.json()).outcome, "refused");
+    const rowFor = id => page.locator(".inventory-row").filter({ has: page.getByRole("heading", { name: id, exact: true }) });
+    await rowFor("chat-shadow").waitFor();
+    assert.equal(await rowFor("chat-shadow").getByRole("button", { name: "Check", exact: true }).count(), 0);
+    assert.equal(await rowFor("chat").getByRole("button", { name: /^(Start|Stop|Restart)$/ }).count(), 0);
+    async function checkConfiguration(outcome) {
+      await rowFor("chat").getByRole("button", { name: "Check", exact: true }).click();
+      await page.getByRole("dialog", { name: "Check local / chat?" }).waitFor();
+      await page.getByRole("button", { name: "Confirm check", exact: true }).click();
+      await page.getByText(new RegExp(`^local / chat · check: ${outcome}\\.`)).waitFor();
+      await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+      assert.equal(count, 0); // Configuration checks do not send a task or model request.
+    }
+    await checkConfiguration("passed");
+    const validManifest = readFileSync(manifest, "utf8");
+    write(manifest, "{malformed synthetic manifest");
+    await checkConfiguration("failed");
+    write(manifest, validManifest);
+    await checkConfiguration("passed");
+    assert.equal(readFileSync(manifest, "utf8"), validManifest);
+    assert.equal(await rowFor("chat").getByRole("button", { name: /^(Start|Stop|Restart)$/ }).count(), 0);
     await close(reserve); messagingProcess = start(messaging, ["--serve", "--config", manifest], env, root, "ignore");
     const deadline = Date.now() + 15000;
     for (;;) {
@@ -195,7 +282,7 @@ async function main() {
     await stop(managerProcess); managerProcess = null;
     const saved = await popup.request.get(workspaceOrigin + "/api/agents/reader/chat"); assert.equal(saved.status(), 200); assert.deepEqual((await saved.json()).turns, row.turns);
     assert.equal(count, 2); assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
-    console.log("PASS: current-source Manager owner enrollment and Software installs; owner-manual foreground setup; separate Messaging sign-in and actual read-only Harness reply. No service enabled.");
+    console.log("PASS: current-source Manager owner enrollment and Software installs; receipt-specific registration plan, explicit positive/negative configuration check, owner-manual foreground setup; separate Messaging sign-in and actual read-only Harness reply. No service enabled.");
   } finally {
     await browser?.close(); await stop(messagingProcess); await stop(managerProcess);
     await close(reserve); provider.closeAllConnections(); await close(provider); rmSync(root, { recursive: true, force: true });

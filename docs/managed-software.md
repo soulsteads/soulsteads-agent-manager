@@ -124,6 +124,111 @@ activation, and remote support remain follow-up work.
 
 The additional prerequisite and archive details are local display hints; enrolled SSH Workboard requests retain the existing strict node reply and independently reviewed receipt/recovery flow. The hints do not grant an install or certify runtime readiness.
 
+### Use the installed Messaging v0.7.0
+
+After Software verifies the installed package, stay on the selected host. Read
+`install-receipt.json` in the enrolled versioned installation directory and use
+that receipt's absolute `install_directory`, not a binary found on PATH. Do
+not rerun the main Messaging installer: it may download a different version or
+start a service. The receipt matches a binary, not its configuration or health.
+
+```bash
+MESSAGING='/absolute/receipt/install_directory/soulsteads-messaging'
+"$MESSAGING" --version
+```
+
+Expect `soulsteads-agent-messaging 0.7.0`; if it differs or is unavailable,
+return to Software and check the receipt. Choose an already configured and
+signed-in backend. v0.7.0 guided preparation supports Codex, Claude Code,
+OpenCode, or Pi, not native Harness. With one of those backends installed, run
+the receipt binary in a private owner terminal. Use a new canonical absolute
+Workspace setup directory with an existing private parent, and an available
+loopback port:
+
+```bash
+"$MESSAGING" workspace setup --prepare --directory "$HOME/my-workspace" --backend codex --port 8787
+```
+
+Use your actual backend and directory. This prepares the Workspace and the
+locally generated key file without starting a listener. Save the key privately
+as the command directs and remove the local plaintext key file after saving it. Do not
+paste it into Manager. If the directory exists or preparation is interrupted,
+inspect the local state before retrying; do not overwrite it or rotate the key
+as a shortcut. For native Harness, use the explicit instructions below instead
+of `workspace setup --backend soulsteads`, which is not available in v0.7.0.
+
+Review the prepared manifest and validate it with the receipt binary. For the
+guided example, the manifest is `my-workspace/workspace.json`; a manually
+configured native Harness can use a separately chosen manifest path:
+
+```bash
+"$MESSAGING" --check-config --config "$HOME/my-workspace/workspace.json"
+"$MESSAGING" --serve --config "$HOME/my-workspace/workspace.json"
+```
+
+Only run the second command after validation succeeds. It starts the selected
+configuration in the owner terminal, not through Manager or systemd. The
+[released Workspace guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/PRIVATE-WORKSPACE.md#run-on-this-computer-no-proxy)
+explains private loopback sign-in and remote access separately. Verify the
+configured Workspace URL, sign in there, and send a harmless first message.
+Configuration validation alone does not prove authentication or a reply.
+
+From Software choose **Plan Workspace registration** after completing setup.
+It opens the existing registration planner for the selected local machine; enter
+the actual existing policy path, an unused resource ID, and the configured
+Workspace URL. The planner does not save a policy or grant a native check.
+Review and apply the owner-operated registration as explained in the
+[operator guide](operations.md#connect-native-applications). To optionally grant
+an existing native configuration check, review the following fields for the
+same exact Messaging resource on the owner host. Use the receipt's executable
+and your own absolute manifest path; omit `unit`, `control`, and legacy
+`messaging_web_health` for this foreground Workspace trial:
+
+```toml
+[[resource]]
+id = "my-workspace"
+kind = "messaging"
+path = "/absolute/path/to/workspace.json"
+cli = "/absolute/receipt/install_directory/soulsteads-messaging"
+port = 8787
+```
+
+Validate the reviewed policy using `soulsteads-agent-manager check-policy MACHINE
+/absolute/path/to/staged-policy.toml` before applying it. Only the owner grants
+this check; the action API cannot accept an executable or configuration path from the
+browser. In Manager, select the exact resource and confirm **Check**. A passed result
+means the registered command exited zero at that time, not that the installed
+package is independently bound to that resource or that Workspace is signed in.
+If unconfirmed or failed, inspect the configuration privately instead of
+retrying a service action. Open the registered Workspace in a new tab for the
+separate sign-in and reply check.
+
+### Use the installed Harness v0.2.0
+
+Use the absolute executable from the separately reviewed Harness receipt:
+
+```bash
+HARNESS='/absolute/receipt/install_directory/soulsteads-harness'
+"$HARNESS" --version
+```
+
+Expect `soulsteads-harness 0.2.0`. Follow the [tagged read-only Harness task](https://github.com/soulsteads/soulsteads-agent-harness/blob/v0.2.0/docs/START-HERE.md#run-a-read-only-task)
+to prepare the owner-reviewed TOML configuration, private state directory,
+owned workspace and model endpoint. Do not add tools or provider permissions
+simply to make setup pass. The [explicit native ACP setup for Messaging v0.7.0](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/SETUP.md#soulsteads-native-harness-opt-in-acp)
+uses the exact receipt Harness executable, its absolute configuration and state
+paths, and the matching granted workspace. The v0.7.0 guided selector cannot
+prepare this backend; configure this private manifest explicitly on the owner
+host. Follow the [released Workspace setup and browser sign-in](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/PRIVATE-WORKSPACE.md#run-on-this-computer-no-proxy)
+for private directory preparation and owner-only key issuance. Keep keys and
+provider configuration with their owning applications, not in Manager. Use the
+receipt Messaging executable for `--check-config` and `--serve` as above.
+
+The combined Linux browser test uses both actual installed receipt binaries,
+a controlled local model and read-only file grant, an owner-operated manifest,
+and separate Workspace sign-in. This is not a managed setup adapter, model
+provider qualification, or user-service installation.
+
 ## Other local native installs
 
 The same owner-reviewed local install flow supports the following exact stable

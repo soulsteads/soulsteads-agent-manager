@@ -2579,7 +2579,22 @@
             workboard: "docs/operations.md#quickstart-options",
           }[entry.kind] || "README.md";
           guidance.replaceChildren(text(`Next: finish ${label} ${version} setup on the selected machine using the binary from the receipt. Verify the app independently before relying on it.`), steps);
-          if (entry.kind === "router" && version === "v0.4.0") {
+          if (entry.kind === "messaging" && version === "v0.7.0") {
+            const planSession = session;
+            guidance.append(text("Use the installed binary from the local receipt, not the main installer or another binary on PATH. Prepare the Workspace on the owner host before choosing any service action."),
+              softwareExternal("Set up the installed Messaging v0.7.0", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-messaging-v070"),
+              softwareExternal("Configure the native Harness backend explicitly", url + "/blob/v0.7.0/docs/SETUP.md#soulsteads-native-harness-opt-in-acp"),
+              btn("Plan Workspace registration", () => {
+                if (!current(planSession) || target.transport !== "local") return;
+                navigate("Setup", () => { setupDefaults = { task: "register", scope: "existing", node: target.id,
+                  kind: "messaging", access: "local", policy: "", id: "", workspaceOnly: true }; });
+                focusContent();
+              }, "inspect"));
+          } else if (entry.kind === "harness" && version === "v0.2.0") {
+            guidance.append(text("Use the installed Harness binary from its local receipt. Review its model, workspace and tool grants locally; neither this install nor the Messaging v0.7.0 guided setup configures the native Harness."),
+              softwareExternal("Set up the installed Harness v0.2.0", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-harness-v020"),
+              softwareExternal("Review the tagged Harness setup guide", url + "/blob/v0.2.0/docs/START-HERE.md#run-a-read-only-task"));
+          } else if (entry.kind === "router" && version === "v0.4.0") {
             guidance.append(text("This released Router requires an already running same-host OpenAI-compatible model server. It cannot initialize an empty model catalog."),
               text("On the selected host, use install-receipt.json in the enrolled versioned directory. Append /soulsteads-router to its install_directory and pass that absolute path with --binary. Do not rely on PATH or use --download."),
               softwareExternal("Set up the installed Model Router v0.4.0", "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#use-the-installed-model-router-v040"),

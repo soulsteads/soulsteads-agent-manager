@@ -436,6 +436,11 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
         return;
       }
       const existing = v.scope === "existing";
+      const workspaceOnly = defaults?.workspaceOnly && v.kind === "messaging";
+      if (workspaceOnly && (!v.app || new URL(v.app).pathname !== "/")) {
+        validation("Provide the configured Private Workspace origin (not the old /chat page or a health endpoint).", form.elements.app);
+        return;
+      }
       const resource =
         `[[resource]]\nid = "${v.id}"\nkind = "${v.kind}"` +
         (v.agent ? `\nagents = ["${v.agent}"]` : "") +
@@ -443,7 +448,7 @@ printf '{"op":"docker","node":"%s","request":{"kind":"inventory"}}\\n' "$machine
         (v.unit ? `\nunit = "${v.unit}"` : "") +
         (v.port ? `\nport = ${v.port}` : "");
       const app = v.app
-        ? `[[app]]\nnode = "${v.node}"\nresource = "${v.id}"\nname = "${products[v.kind]}"\nurl = ${JSON.stringify(v.app)}\nembed = ${v.kind === "messaging" && new URL(v.app).pathname === "/chat"}`
+        ? `[[app]]\nnode = "${v.node}"\nresource = "${v.id}"\nname = "${products[v.kind]}"\nurl = ${JSON.stringify(v.app)}\nembed = ${!workspaceOnly && v.kind === "messaging" && new URL(v.app).pathname === "/chat"}`
         : "";
       step(
         "1 · Review the node policy",
