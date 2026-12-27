@@ -12,6 +12,8 @@ publish = false
 [features]
 default = ["vault"]
 vault = ["dep:age", "dep:base64", "dep:ssh-key"]
+# Pure opt-in binary test fixture; no production module registration.
+readiness-projection-pilot = []
 
 [dependencies]
 age = { version = "=0.13.0", default-features = false, optional = true }

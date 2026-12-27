@@ -14,6 +14,8 @@ mod node;
 mod owner;
 mod paths;
 mod policy_edit;
+#[cfg(all(test, feature = "readiness-projection-pilot"))]
+mod readiness_projection;
 mod recovery;
 mod skillstore_backup;
 mod skillstore_install;
