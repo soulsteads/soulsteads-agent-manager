@@ -154,7 +154,7 @@ async function main() {
       assert.equal(await guide.getAttribute("href"), `https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#${anchor}`);
       assert.equal(await card.getByRole("link", { name: /^Setup and usage for/ }).count(), 0);
     }
-    stage = "receipt-specific Workspace registration plan";
+    stage = "receipt-specific Workspace plan availability";
     await page.getByRole("button", { name: "Check local Messaging install" }).click();
     await page.getByRole("button", { name: "Plan Workspace registration", exact: true }).waitFor();
     const policyBeforePlan = digest(join(root, "local.toml"));
@@ -162,23 +162,31 @@ async function main() {
     const writes = [];
     const recordWrite = request => { if (request.method() === "POST") writes.push(new URL(request.url()).pathname); };
     page.on("request", recordWrite);
+    stage = "Workspace plan navigation";
     await page.getByRole("button", { name: "Plan Workspace registration", exact: true }).click();
+    await page.getByRole("heading", { name: "Setup", exact: true }).waitFor();
     const setup = page.locator("#content");
-    const field = name => setup.getByLabel(name, { exact: true });
+    const field = label => setup.getByRole("combobox", { name: label, exact: true }).or(
+      setup.getByRole("textbox", { name: new RegExp(`^${label}(?: \\(optional\\))?$`) }),
+    );
+    stage = "Workspace plan prefilled machine and product";
     assert.equal(await field("Task").inputValue(), "register");
     assert.equal(await field("Machine registration").inputValue(), "existing");
     assert.equal(await field("Machine ID").inputValue(), "local");
     assert.equal(await field("Component").inputValue(), "messaging");
     assert.equal(await field("Node policy file").inputValue(), "");
     assert.equal(await field("Resource ID").inputValue(), "");
-    assert.equal(await field("Native web URL (optional)").inputValue(), "");
+    assert.equal(await field("Native web URL").inputValue(), "");
+    stage = "Workspace plan owner fields";
     await field("Resource ID").fill("planned-workspace");
     await field("Node policy file").fill(join(root, "local.toml"));
     await field("Loopback TCP port").fill(String(port));
-    await field("Native web URL (optional)").fill(workspaceOrigin + "/chat");
+    stage = "Workspace plan rejects legacy URL";
+    await field("Native web URL").fill(workspaceOrigin + "/chat");
     await page.getByRole("button", { name: "Build instructions", exact: true }).click();
     await setup.getByText("Provide the configured Private Workspace origin (not the old /chat page or a health endpoint).", { exact: true }).waitFor();
-    await field("Native web URL (optional)").fill(workspaceOrigin + "/");
+    stage = "Workspace plan generates new-tab binding without policy mutation";
+    await field("Native web URL").fill(workspaceOrigin + "/");
     await page.getByRole("button", { name: "Build instructions", exact: true }).click();
     const blocks = await setup.locator("#plan pre").allTextContents();
     assert.equal(blocks.length, 2);
