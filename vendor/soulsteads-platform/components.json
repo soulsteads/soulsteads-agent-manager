@@ -5,6 +5,12 @@
       "file": "platform_release.py",
       "sha256": "94167973b49de7e6d383ad2b15b32dca9109d2d417ea67bbbec956c2e2a4f0f1",
       "source": "tooling/platform_release.py"
+    },
+    "rust-systemd-literal": {
+      "bytes": 2483,
+      "file": "systemd_literal.rs",
+      "sha256": "0a48b3e603a95dbede28a69fdf03669d578b1e1d3d8e3c066b8947370c554fee",
+      "source": "crates/platform-service/src/systemd_literal.rs"
     }
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",

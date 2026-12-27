@@ -6,8 +6,9 @@ Only the selected generated source snapshots are retained for reproducible
 builds and standalone source archives.
 
 - `python-release` supplies the release build helper; its source bytes are unchanged.
+- `rust-systemd-literal` supplies pure inert Skillstore unit ExecStart argument formatting. Manager retains all product-specific policy, permissions, path admission, lifecycle and receipt checks.
 
-The bundle manifest SHA-256 is `faeac291ec006c642ecd5331ee8169d6f031164434091c1f44a8012b368e32bb`.
+The bundle manifest SHA-256 is `8bf09fd5a26c58cb73da33e2455e4a9bfdf489826db68e0b71f535b451654b21`.
 The exact upstream Apache-2.0 license and NOTICE are beside this snapshot.
 No new Cargo dependency, runtime fetch, or service authorization is introduced.
 

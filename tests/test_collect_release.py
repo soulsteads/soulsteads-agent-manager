@@ -1,5 +1,6 @@
 """Exercise Manager's real collector with disposable staged package fixtures."""
 from hashlib import sha256
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -40,6 +41,35 @@ class CollectorTests(unittest.TestCase):
     def collect(self):
         return subprocess.run([sys.executable, "-B", ROOT / "scripts/collect-release.py",
                               self.matrix, self.output], capture_output=True, text=True)
+
+    def test_pinned_platform_source_components(self):
+        vendor = ROOT / "vendor"
+        manifest_path = vendor / "soulsteads-platform/components.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        self.assertEqual(manifest["source_commit"], "ea2e08ec4a86508fa34d7a32b639c0ee8504b59a")
+        self.assertEqual(manifest["repository"], "https://github.com/soulsteads/soulsteads-platform")
+        self.assertEqual(manifest["schema_version"], 1)
+        sources = {
+            "python-release": ("tooling/platform_release.py", "platform_release.py"),
+            "rust-systemd-literal": ("crates/platform-service/src/systemd_literal.rs", "systemd_literal.rs"),
+        }
+        self.assertEqual(set(manifest["components"]), set(sources))
+        expected_files = {"soulsteads-platform/components.json",
+                          "soulsteads-platform.LICENSE", "soulsteads-platform.NOTICE"}
+        for name, (source, filename) in sources.items():
+            rel = "soulsteads-platform/" + filename
+            expected_files.add(rel)
+            data = (vendor / rel).read_bytes()
+            self.assertEqual(manifest["components"][name], {
+                "source": source, "file": filename, "bytes": len(data),
+                "sha256": sha256(data).hexdigest(),
+            })
+        pins = (vendor / "soulsteads-platform.sha256").read_text().splitlines()
+        self.assertEqual(len(pins), len(expected_files))
+        self.assertEqual(set(pins), {
+            f"{sha256((vendor / path).read_bytes()).hexdigest()}  {path}"
+            for path in expected_files
+        })
 
     def test_actual_aggregate_and_existing_destination(self):
         result = self.collect()

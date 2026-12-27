@@ -2,7 +2,7 @@
 # Fresh trusted checkout only; review the Platform revision and manifest pin together.
 set -euo pipefail
 PLATFORM_COMMIT=ea2e08ec4a86508fa34d7a32b639c0ee8504b59a
-PLATFORM_MANIFEST_SHA=faeac291ec006c642ecd5331ee8169d6f031164434091c1f44a8012b368e32bb
+PLATFORM_MANIFEST_SHA=8bf09fd5a26c58cb73da33e2455e4a9bfdf489826db68e0b71f535b451654b21
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 [[ "$PLATFORM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
@@ -26,5 +26,6 @@ python3 -B platform/tooling/component_bundle.py verify-consumer \
   --bundle vendor/soulsteads-platform \
   --commit "$PLATFORM_COMMIT" \
   --component python-release \
+  --component rust-systemd-literal \
   --manifest-sha256 "$PLATFORM_MANIFEST_SHA"
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)

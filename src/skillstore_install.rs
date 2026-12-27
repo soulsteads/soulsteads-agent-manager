@@ -19,6 +19,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "../vendor/soulsteads-platform/systemd_literal.rs"]
+mod platform_systemd_literal;
+
 mod upgrade;
 use upgrade::{backup_verified, inspect_previous, stopped_service, upgrade};
 
@@ -378,29 +381,25 @@ impl<'a> Layout<'a> {
 
     fn unit_bytes(&self) -> Vec<u8> {
         // Deliberately verify the inert user-unit contract independently of child stdout.
-        let args = [
+        // Validated Manager paths are a strict subset of the shared literal
+        // ExecStart contract. Product grants and inert unit text remain local.
+        let exec = platform_systemd_literal::systemd_exec_start(
             self.policy.executable.to_str().unwrap(),
-            "--store",
-            self.policy.registry.to_str().unwrap(),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8765",
-            "--private-read",
-        ]
-        .map(|arg| {
-            format!(
-                "\"{}\"",
-                arg.replace('\\', "\\\\")
-                    .replace('"', "\\\"")
-                    .replace('$', "$$")
-                    .replace('%', "%%")
-            )
-        });
+            &[
+                "--store",
+                self.policy.registry.to_str().unwrap(),
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8765",
+                "--private-read",
+            ],
+        )
+        .expect("validated physical paths and fixed literal arguments");
         format!(
             "[Unit]\nDescription=Soulsteads Agent Skillstore private registry listener\nAfter=network.target\n\n[Service]\nType=simple\nExecStart={}\nRestart=on-failure\nRestartSec=5s\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n",
-            args.join(" ")
+            exec
         ).into_bytes()
     }
 }
@@ -1427,6 +1426,59 @@ mod tests {
         drop(state);
         separate_request.try_lock().unwrap();
         drop(copied_for_child);
+    }
+
+    #[test]
+    fn shared_literal_exec_start_preserves_entire_inert_unit_for_admitted_paths() {
+        fn legacy(policy: &InstallPolicy) -> Vec<u8> {
+            let args = [
+                policy.executable.to_str().unwrap(),
+                "--store",
+                policy.registry.to_str().unwrap(),
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8765",
+                "--private-read",
+            ]
+            .map(|arg| {
+                format!(
+                    "\"{}\"",
+                    arg.replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('$', "$$")
+                        .replace('%', "%%")
+                )
+            });
+            format!(
+                "[Unit]\nDescription=Soulsteads Agent Skillstore private registry listener\nAfter=network.target\n\n[Service]\nType=simple\nExecStart={}\nRestart=on-failure\nRestartSec=5s\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n",
+                args.join(" "),
+            ).into_bytes()
+        }
+        let mut fixture = harmless();
+        let original_executable = fixture.policy.executable.clone();
+        let original_registry = fixture.policy.registry.clone();
+        assert_eq!(fixture.layout().unit_bytes(), legacy(&fixture.policy));
+        // No executable or registry is created and no service manager is touched.
+        for name in [
+            "ordinary",
+            "white space",
+            "quotes\" and '",
+            "back\\slash",
+            "$HOME%N",
+            "semi;colon",
+            "unicode-é-雪",
+            "leading-",
+        ] {
+            fixture.policy.executable = fixture.root.path().join("bin").join(name);
+            fixture.policy.registry = fixture.root.path().join("registries").join(name);
+            validate(&fixture.policy).unwrap();
+            assert_eq!(fixture.layout().unit_bytes(), legacy(&fixture.policy));
+        }
+        fixture.policy.executable = original_executable;
+        fixture.policy.registry = original_registry;
+        fixture.untouched();
     }
 
     #[test]
