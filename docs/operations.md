@@ -14,6 +14,7 @@ Use **Setup** for guided registration, new Homes, Hermes or OpenClaw import, bac
 | Validate changes offline | [Check changes before restarting](#check-changes-before-restarting) |
 | Enroll profiles | [Hermes](#hermes-across-machines), [OpenClaw](#openclaw-and-shared-components) |
 | Observe or control services and installs | [Services](#service-status-and-control), [Skillstore install](#install-and-manage-skillstore), [managed software](managed-software.md) |
+| Open a registered Messaging Workspace | [Connect native applications](#connect-native-applications) |
 | Inspect storage or attach other machines | [Filesystem capacity](#observe-filesystem-capacity), [additional machines](#additional-machines) |
 | Configure the node helper | [Node helper](#node-helper) |
 | Verify changes in a test checkout | [Development checks](#development-checks) |
@@ -32,7 +33,7 @@ umask 077
 cd "$HOME" && mkdir -m 700 manager-state && openssl rand -hex 32 > manager-state/key
 ```
 
-Put the [node policy](#node-helper) in `manager-state/node.toml`, adjusting paths to your installation. Its `id` must match the machine ID (`east` for this manual setup, `local` for the installer), not the group. In `manager-state/fleet.toml`, replace the absolute path and omit the `[[app]]` block unless you operate that chat app:
+Put the [node policy](#node-helper) in `manager-state/node.toml`, adjusting paths to your installation. Its `id` must match the machine ID (`east` for this manual setup, `local` for the installer), not the group. In `manager-state/fleet.toml`, replace the absolute path. The optional `[[app]]` block illustrates a separately configured Private Workspace on loopback; replace the example URL with the browser-reachable URL of your own Workspace, or omit the block if you do not operate it:
 
 ```toml
 [[machine]]
@@ -43,9 +44,9 @@ local = "/absolute/path/to/manager-state/node.toml"
 [[app]]
 node = "east"
 resource = "chat"
-name = "Agent Chat"
-url = "http://127.0.0.1:3420/chat"
-embed = true
+name = "Agent Workspace"
+url = "http://127.0.0.1:8787/"
+embed = false
 ```
 
 From the same shell, check the configuration and start the console only if the check succeeds:
@@ -74,7 +75,7 @@ Open **Software** to find the official release and install guide for each releas
 
 ### Review actions and receipts
 
-**Before a restart**, review the registered agent links and current application bindings. These are not a list of active jobs or proof that all users are accounted for. **After a restart**, the console separates the systemd action result, fresh inventory for the exact unit, and the optional Messaging web check. The follow-up is a one-time snapshot, not ongoing monitoring. If the web check did not respond, refresh inventory to check again rather than retrying the restart. Open the owning application to verify the original session or run a private test; Manager does not send a test message.
+**Before a restart**, review the registered agent links and current application bindings. These are not a list of active jobs or proof that all users are accounted for. **After a restart**, the console separates the systemd action result, fresh inventory for the exact unit, and the optional [legacy Messaging web check](#node-helper) for v0.7.0. The follow-up is a one-time snapshot, not ongoing monitoring. If that legacy check did not respond, refresh inventory to check again rather than retrying the restart. It is not a Private Workspace sign-in or readiness check. Open the owning application to verify the original session or run a private test; Manager does not send a test message.
 
 **Activity** searches and filters the latest 200 receipts by outcome. Older receipts are retained in the database. Each request has a unique ticket. A node accepts one pending request at a time and Manager does not automatically retry it. An **Unknown** receipt has an unresolved effect and may reflect an interrupted Manager process. Open the receipt, inspect the current target and check the owning application before a retry. **Verified** establishes the observed unit state. Resume or verify the exact job through its native application.
 
@@ -158,7 +159,7 @@ Review the exact diff locally. If a removal targets an observation with an appli
 **Setup → Review launch choices** explains owner-operated paths. An exact Hermes, Agent Home or Messaging resource also shows **Launch choices** in **Inspect resource**. Manager does not start a process, change a policy, choose an account or migrate a session.
 
 - **Native terminal.** Run the native client in the owner terminal on the selected machine. When a registered Hermes observation maps to a single discovered profile, use the canonical profile ID and substitute the approved root's actual path in the printed command. Run the separate `profile` check and verify its returned native path before running `chat`. For a manual registration or unavailable match, identify the root and profile with the owner's native `hermes profile list`. For Codex, OpenCode and Pi, `soulsteads run-native CLIENT` retains each client's native project, account and session behavior. [Agent Home native runtime guide](https://github.com/soulsteads/soulsteads-agent-home/blob/c16b969d50281afe60be44faeeb3a23f837bbbb6/docs/runtimes.md#direct-launch-and-refresh)
-- **Direct chat.** Open an application explicitly bound to a reported Messaging resource. Sign in on that application's origin and select its configured agent there. Refresh keeps the current resource's launch choices open and checks the application binding again. Unconfirmed links are hidden until the check succeeds. A shared logical ID or an application link on a Hermes or Home resource does not identify the Messaging session. If you need an existing conversation, use the Messaging bookmark from that conversation. [Messaging workspace guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/e6b6508a536543770731317ec89f576463d0112e/docs/PRIVATE-WORKSPACE.md)
+- **Direct chat.** Open an application explicitly bound to a reported Messaging resource. Sign in on that application's origin and select its configured agent there. Refresh keeps the current resource's launch choices open and checks the application binding again. Unconfirmed links are hidden until the check succeeds. A shared logical ID or an application link on a Hermes or Home resource does not identify the Messaging session. If you need an existing conversation, use the Messaging bookmark from that conversation. [Workspace guide for the v0.7.0 stable release](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/PRIVATE-WORKSPACE.md) · [Workspace guide for v0.8.0 prerelease](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.8.0/docs/PRIVATE-WORKSPACE.md)
 - **Home-managed profile.** In the owner terminal select an existing Home and preview `soulsteads run "$home" --dry-run` with its actual selector. A Hermes-to-Codex launch is a separate `run-hermes` review on Linux with an explicitly selected source, workspace, approved Codex account and model. It starts a fresh native Codex session and leaves Hermes data in place. [Reviewed Hermes launch](https://github.com/soulsteads/soulsteads-agent-home/blob/c16b969d50281afe60be44faeeb3a23f837bbbb6/docs/hermes-import.md#keep-one-link-active-in-your-terminal)
 
 ### OpenClaw and shared components
@@ -328,7 +329,11 @@ To load the updated machine registrations, wait for pending work to finish befor
 
 `[[app]]` entries bind **browser-reachable** URLs to machine and resource IDs. They also appear independently in Applications, even when the node helper is unavailable. Use a canonical HTTPS URL (or HTTP on loopback), no credentials, query parameters or fragments. An app opens in a new tab by default. Opt in to inline access with `embed = true` only if the app permits framing and has a separate origin. This does not proxy traffic or share Manager credentials. Sign out of native applications separately. Closing a frame may discard unsent drafts.
 
-For [Agent Messaging](https://github.com/soulsteads/soulsteads-agent-messaging/blob/main/docs/WEB.md), enable the web connector separately. Use its real `/chat` page, not the health endpoint. For a remote loopback listener, forward a dedicated port over a separately authorized connection and configure Messaging’s allowed origins to include the exact **chat page origin**. Never expose unauthenticated chat to the network. The signed-in private workspace is a different application; register it separately in new-tab mode. Keep independent chat installations on different origins to isolate browser storage. Native sign-in, app permissions, browser cookie policy and framing restrictions remain in force.
+**Agent Messaging: Private Workspace (recommended for v0.7.0 and v0.8.0).** Configure and verify the Workspace in Messaging first, using the [v0.7.0 stable guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/PRIVATE-WORKSPACE.md) or the [v0.8.0 prerelease guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.8.0/docs/PRIVATE-WORKSPACE.md) for the version you installed. Register its actual browser-reachable Workspace URL, not a health endpoint, in `[[app]]` with `embed = false`. Open the registered application in a new tab and sign in inside Messaging. Manager is not a proxy or identity provider for Workspace. Keep independent Workspace installations on different origins, and follow the corresponding guide for private remote access and sign-in.
+
+**Legacy web connector (v0.7.0 only).** If you still use the separate old web chat, follow the [v0.7.0 web connector guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.7.0/docs/WEB.md) for its standalone `/chat` page and widget. For a remote loopback listener, use a separately authorized dedicated port forward and configure Messaging's allowed origins to include the exact chat page origin. Never expose unauthenticated chat to the network. Native permissions, origin isolation, browser cookie policy and framing restrictions still apply. Messaging v0.8.0 removes the legacy listener, `/chat`, widget and raw WebSocket endpoint. Follow its [retirement guide](https://github.com/soulsteads/soulsteads-agent-messaging/blob/v0.8.0/docs/WEB.md) before upgrading; legacy chat history is not imported into Workspace.
+
+The [managed Messaging artifact installation preview](managed-software.md#messaging-local-native-package-installation-preview) still accepts the exact v0.7.0 Linux packages. It does not install the v0.8.0 prerelease or automatically configure/start Workspace. The complete Manager-first install-to-first-reply workflow remains tracked in [issue #33](https://github.com/soulsteads/soulsteads-agent-manager/issues/33).
 
 ### Install the native Skillstore plugin in Hermes
 
@@ -351,8 +356,9 @@ agents = ["atlas"]
 [[resource]]
 id = "chat"
 kind = "messaging"
-port = 3420
-# messaging_web_health = true  # only for the local native Messaging web connector
+port = 8787  # example Workspace loopback port; match your actual configuration
+# For the v0.7.0 legacy web connector only, use its actual legacy port (e.g. 3420).
+# messaging_web_health = true  # do not enable for Private Workspace
 agents = ["atlas"]
 # Linux only: optionally add a verified systemd user service.
 # unit = "atlas-chat.service"
@@ -373,7 +379,7 @@ Declare one to 128 resources. Use unique short IDs (letters, numbers, dots, unde
 - `unit` (Linux only): exact canonical systemd user service name, not a glob or alias. The name must end in `.service`; before that suffix, use 1–199 ASCII characters, starting with a letter or digit and containing only letters, digits, `.`, `_`, `@` or `-`. Backslash escapes are not accepted. Use one entry per service, including shared gateways. Only set `control = true` to delegate start, stop and restart. A service interruption can kill child processes, disconnect every linked agent or interrupt work. Confirm active sessions locally first. The helper verifies systemd state and a new invocation on start/restart, not application readiness. Only grant control for persistent daemon services expected to reach `active/running`. This is an operator prerequisite: the helper does not check unit type or transience. A misconfigured grant could start a oneshot or interrupt a transient service even if verification later fails.
 - `port`: optional TCP connection probe on the node’s IPv4 loopback. This does not verify protocol, identity or application health.
 - `hindsight_health = true`: optional for `kind = "hindsight"` with a `port`. See [Enroll a Hindsight server](hindsight.md) for service controls and dashboard links.
-- `messaging_web_health = true`: optional for `kind = "messaging"` with a `port`. The helper checks the native Messaging web connector’s fixed IPv4 loopback `GET /health`. No credentials are sent, redirects are not followed, and only a bounded yes/no observation is reported. An open port with a wrong or missing response appears under **Messaging web findings**. Enable this only for a trusted native Messaging web listener on the node (not the public app URL). A match means that endpoint responded, not that it belongs to the enrolled systemd unit or that an agent, external chat connector, or active job has recovered. Refresh after start or restart. Enable this only after the console and the target helper both support it.
+- `messaging_web_health = true`: optional **legacy v0.7.0 web connector only** for `kind = "messaging"` with its actual legacy listener `port`. The helper checks the fixed IPv4 loopback `GET /health`. No credentials are sent, redirects are not followed, and only a bounded yes/no observation is reported. An open port with a wrong or missing response appears under **Messaging web findings**. Leave this option unset for Private Workspace and for v0.8.0; do not substitute a Workspace URL or port for the retired endpoint. A match means that legacy endpoint responded, not that it belongs to the enrolled systemd unit, that Workspace is ready or signed in, that a first agent reply succeeded, or that an external chat connector or active job has recovered. Refresh after start or restart. Enable this only after the console and the target helper both support it; the published Manager v0.2.0 does not accept this option.
 
 `cli` is an optional absolute trusted executable path granting an on-demand, output-free native check for an existing `path`. Use `home` (Soulsteads `verify --no-credential-check`), `hermes` (`config check` with HERMES_HOME), `openclaw` (`config validate` with explicit state and config), `messaging` (`--check-config --config`) or `router` (`--check-config`). Checks run from `/` with HOME and a minimal PATH; configure absolute references. Only use trusted configurations: native commands may initialize local state or load plugins. Passing means CLI exit zero; warnings may remain. `skillstore`, `workboard` and `gateway` use service, file and port observations only. No agent files, credentials or command output are returned.
 
