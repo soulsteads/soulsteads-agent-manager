@@ -467,7 +467,7 @@ async fn messaging_install_status(
     State(app): State<App>,
     Extension(session): Extension<VaultSession>,
     axum::extract::Path(node): axum::extract::Path<String>,
-) -> Result<Json<crate::messaging_artifact::Status>, Code> {
+) -> Result<Json<crate::messaging_artifact::StatusView>, Code> {
     native_install_status_inner(app, session, node, NativeProduct::Messaging).await
 }
 
@@ -475,7 +475,7 @@ async fn native_install_status(
     State(app): State<App>,
     Extension(session): Extension<VaultSession>,
     axum::extract::Path((node, product)): axum::extract::Path<(String, NativeProduct)>,
-) -> Result<Json<crate::messaging_artifact::Status>, Code> {
+) -> Result<Json<crate::messaging_artifact::StatusView>, Code> {
     native_install_status_inner(app, session, node, product).await
 }
 
@@ -484,7 +484,7 @@ async fn native_install_status_inner(
     session: VaultSession,
     node: String,
     product: NativeProduct,
-) -> Result<Json<crate::messaging_artifact::Status>, Code> {
+) -> Result<Json<crate::messaging_artifact::StatusView>, Code> {
     let target = native_target(&app, &node, product)?;
     let permit = app
         .install_readers
@@ -498,7 +498,7 @@ async fn native_install_status_inner(
         })
         .await
         .map_err(storage_error)?
-        .map(Json)
+        .map(|status| Json(status.view()))
         .map_err(node_error),
         NativeTarget::WorkboardSsh(machine) => {
             let _permit = permit;
@@ -507,7 +507,7 @@ async fn native_install_status_inner(
                 .await
                 .map_err(node_error)?
             {
-                WorkboardOutcome::Status { status } => Ok(Json(status)),
+                WorkboardOutcome::Status { status } => Ok(Json(status.view())),
                 _ => Err(Code::BAD_GATEWAY),
             }
         }

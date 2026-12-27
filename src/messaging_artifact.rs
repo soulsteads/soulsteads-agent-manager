@@ -361,6 +361,22 @@ pub(crate) enum Observation {
     ExistingUnverified,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ObservationDetail {
+    UnsupportedHost,
+    #[cfg(target_os = "linux")]
+    UnsupportedLibc,
+    #[cfg(target_os = "linux")]
+    RootUnavailable,
+    #[cfg(target_os = "linux")]
+    ArchiveMissing,
+    #[cfg(target_os = "linux")]
+    ArchiveInvalid,
+    #[cfg(target_os = "linux")]
+    DestinationUnavailable,
+}
+
 #[derive(Debug, serde::Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Status {
@@ -369,6 +385,25 @@ pub(crate) struct Status {
     pub archive_sha256: Option<String>,
     pub runtime_checked: bool,
     pub install_granted: bool,
+    // Local display hints must not alter the strict SSH node reply schema.
+    #[serde(skip)]
+    detail: Option<ObservationDetail>,
+    #[serde(skip)]
+    expected_asset: Option<&'static str>,
+    #[serde(skip)]
+    min_glibc_minor: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct StatusView {
+    #[serde(flatten)]
+    status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<ObservationDetail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_asset: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_glibc_minor: Option<u32>,
 }
 
 impl Status {
@@ -383,13 +418,34 @@ impl Status {
             archive_sha256: archive_sha256.map(str::to_owned),
             runtime_checked: false,
             install_granted: false,
+            detail: None,
+            expected_asset: target(product).ok().map(|release| release.asset),
+            #[cfg(target_os = "linux")]
+            min_glibc_minor: Some(product.glibc_minor()),
+            #[cfg(not(target_os = "linux"))]
+            min_glibc_minor: None,
         }
+    }
+
+    pub(crate) fn view(self) -> StatusView {
+        StatusView {
+            detail: self.detail,
+            expected_asset: self.expected_asset,
+            min_glibc_minor: self.min_glibc_minor,
+            status: self,
+        }
+    }
+
+    fn with_detail(mut self, detail: ObservationDetail) -> Self {
+        self.detail = Some(detail);
+        self
     }
 }
 
 pub(crate) fn observe(product: NativeProduct, policy: &ObservationPolicy) -> Status {
     let Ok(release) = target(product) else {
-        return Status::new(product, Observation::Unavailable, None);
+        return Status::new(product, Observation::Unavailable, None)
+            .with_detail(ObservationDetail::UnsupportedHost);
     };
     #[cfg(target_os = "linux")]
     {
@@ -399,6 +455,7 @@ pub(crate) fn observe(product: NativeProduct, policy: &ObservationPolicy) -> Sta
     {
         let _ = (policy, release);
         Status::new(product, Observation::Unavailable, None)
+            .with_detail(ObservationDetail::UnsupportedHost)
     }
 }
 
@@ -793,12 +850,22 @@ mod local {
     }
 
     pub(super) fn observe(policy: &ObservationPolicy, release: Release) -> Status {
+        observe_with_libc(policy, release, || check_glibc(release.product).is_ok())
+    }
+
+    fn observe_with_libc(
+        policy: &ObservationPolicy,
+        release: Release,
+        supported_libc: impl FnOnce() -> bool,
+    ) -> Status {
         let product = release.product;
         if policy.validate().is_err() {
-            return Status::new(product, Observation::Unavailable, None);
+            return Status::new(product, Observation::Unavailable, None)
+                .with_detail(ObservationDetail::RootUnavailable);
         }
         let Ok(root) = InstallRoot::open(&policy.root) else {
-            return Status::new(product, Observation::Unavailable, None);
+            return Status::new(product, Observation::Unavailable, None)
+                .with_detail(ObservationDetail::RootUnavailable);
         };
         let status = match at::statat(&root.file, product.directory(), AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => {
@@ -812,24 +879,41 @@ mod local {
                 Status::new(product, outcome, None)
             }
             Err(rustix::io::Errno::NOENT) => {
-                if fs::canonicalize(&policy.archive).ok().as_deref()
-                    != Some(policy.archive.as_path())
-                    || inspect_expected(&policy.archive, release).is_err()
-                {
-                    Status::new(product, Observation::ArchiveRejected, None)
+                if !supported_libc() {
+                    Status::new(product, Observation::Unavailable, None)
+                        .with_detail(ObservationDetail::UnsupportedLibc)
                 } else {
-                    let mut status =
-                        Status::new(product, Observation::ArchiveVerified, Some(release.sha256));
-                    status.install_granted = policy.install;
-                    status
+                    let canonical = fs::canonicalize(&policy.archive);
+                    if canonical
+                        .as_ref()
+                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+                    {
+                        Status::new(product, Observation::ArchiveRejected, None)
+                            .with_detail(ObservationDetail::ArchiveMissing)
+                    } else if canonical.ok().as_deref() != Some(policy.archive.as_path())
+                        || inspect_expected(&policy.archive, release).is_err()
+                    {
+                        Status::new(product, Observation::ArchiveRejected, None)
+                            .with_detail(ObservationDetail::ArchiveInvalid)
+                    } else {
+                        let mut status = Status::new(
+                            product,
+                            Observation::ArchiveVerified,
+                            Some(release.sha256),
+                        );
+                        status.install_granted = policy.install;
+                        status
+                    }
                 }
             }
-            Err(_) => Status::new(product, Observation::Unavailable, None),
+            Err(_) => Status::new(product, Observation::Unavailable, None)
+                .with_detail(ObservationDetail::DestinationUnavailable),
         };
         if root.recheck().is_ok() {
             status
         } else {
             Status::new(product, Observation::Unavailable, None)
+                .with_detail(ObservationDetail::RootUnavailable)
         }
     }
 
@@ -1058,6 +1142,43 @@ mod local {
         use super::*;
 
         #[test]
+        fn observation_distinguishes_prerequisite_and_staging_failures() -> Result<()> {
+            let fixture = tempfile::tempdir()?;
+            let root = fixture.path().join("install");
+            fs::create_dir(&root)?;
+            fs::set_permissions(&root, Permissions::from_mode(0o700))?;
+            let archive = fixture.path().join(X86_64.asset);
+            let policy = ObservationPolicy {
+                inspect: true,
+                install: true,
+                archive: archive.clone(),
+                root: root.clone(),
+            };
+            let unsupported = observe_with_libc(&policy, X86_64, || false);
+            assert_eq!(unsupported.outcome, Observation::Unavailable);
+            assert_eq!(unsupported.detail, Some(ObservationDetail::UnsupportedLibc));
+            assert_eq!(unsupported.min_glibc_minor, Some(39));
+            assert!(!unsupported.install_granted);
+            let missing = observe_with_libc(&policy, X86_64, || true);
+            assert_eq!(missing.outcome, Observation::ArchiveRejected);
+            assert_eq!(missing.detail, Some(ObservationDetail::ArchiveMissing));
+            fs::write(&archive, b"not the release")?;
+            let invalid = observe_with_libc(&policy, X86_64, || true);
+            assert_eq!(invalid.detail, Some(ObservationDetail::ArchiveInvalid));
+            assert!(!invalid.install_granted);
+            fs::set_permissions(&root, Permissions::from_mode(0o755))?;
+            let root_unavailable = observe_with_libc(&policy, X86_64, || {
+                panic!("root validation must precede libc check")
+            });
+            assert_eq!(
+                root_unavailable.detail,
+                Some(ObservationDetail::RootUnavailable)
+            );
+            assert_eq!(fs::read_dir(&root)?.count(), 0);
+            Ok(())
+        }
+
+        #[test]
         fn extracts_only_the_expected_member_from_disposable_fixture() -> Result<()> {
             let root = tempfile::tempdir()?;
             fs::create_dir(root.path().join("fixture"))?;
@@ -1264,6 +1385,30 @@ mod tests {
         #[cfg(target_os = "linux")]
         member: "fixture/binary",
     };
+
+    #[test]
+    fn local_display_hints_preserve_strict_node_wire_shape() -> Result<()> {
+        let status = Status::new(NativeProduct::Workboard, Observation::Unavailable, None)
+            .with_detail(ObservationDetail::UnsupportedHost);
+        let wire = serde_json::to_value(&status)?;
+        assert_eq!(wire.as_object().unwrap().len(), 5);
+        assert!(wire.get("detail").is_none());
+        assert!(wire.get("expected_asset").is_none());
+        assert!(wire.get("min_glibc_minor").is_none());
+        assert_eq!(wire["runtime_checked"], false);
+        assert_eq!(wire["install_granted"], false);
+        let remote: Status = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(remote.view())?, wire);
+        let local = serde_json::to_value(status.view())?;
+        assert_eq!(local["detail"], "unsupported_host");
+        for (key, value) in wire.as_object().unwrap() {
+            assert_eq!(&local[key], value);
+        }
+        let mut invalid = wire;
+        invalid["detail"] = "unsupported_host".into();
+        assert!(serde_json::from_value::<Status>(invalid).is_err());
+        Ok(())
+    }
 
     #[test]
     fn inspection_verifies_bytes_without_installing() -> Result<()> {
