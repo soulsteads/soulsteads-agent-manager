@@ -116,7 +116,8 @@ def main():
     if sys.argv[2:] == ['--preflight']:
         print('PASS: real ordinary-user systemd preflight; no installation attempted')
         return 0
-    require(not sys.argv[2:], 'unexpected test arguments')
+    require(sys.argv[2:] in ([], ['--compose']), 'unexpected test arguments')
+    compose = sys.argv[2:] == ['--compose']
     url = f'http://127.0.0.1:{port}'
     expected = (f'[Unit]\nDescription=Soulsteads Agent Manager\n\n[Service]\nType=exec\n'
                 f'ExecStart={EXE} serve {STATE} --port {port}\nUMask=0077\n'
@@ -137,12 +138,23 @@ def main():
         require(FILE.is_file() and not FILE.is_symlink() and FILE.read_text() == expected,
                 'unexpected installed unit')
         stage = 'actual systemd user service'
-        check_service(url)
-        stage = 'sandboxed browser enrollment and restart'
-        result = subprocess.run(['node', str(ROOT / 'tests/package-user-service.cjs'),
-                                str(EXE), str(STATE), url], timeout=90)
-        require(result.returncode == 0, stage)
-        check_service(url)
+        pid = check_service(url)
+        if compose:
+            stage = 'installed-service three-receipt task composition'
+            # Only the ordinary, freshly installed and checked service can
+            # supply this transport. The browser cannot control its unit.
+            require(os.environ.get('PERSONAL_VERTICAL_FIXTURE'), 'missing exact task fixture')
+            env = dict(os.environ, MANAGER_BIN=str(EXE), MANAGER_COMPOSITION_STATE=str(STATE),
+                       MANAGER_COMPOSITION_ORIGIN=url, MANAGER_COMPOSITION_PID=str(pid))
+            result = subprocess.run(['node', str(ROOT / 'tests/manager-first-use.cjs')], env=env,
+                                    timeout=290)
+            require(result.returncode == 0 and check_service(url) == pid, stage)
+        else:
+            stage = 'sandboxed browser enrollment and restart'
+            result = subprocess.run(['node', str(ROOT / 'tests/package-user-service.cjs'),
+                                    str(EXE), str(STATE), url], timeout=90)
+            require(result.returncode == 0, stage)
+            check_service(url)
         ok = True
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         print('FAIL: actual rootless user service: ' + stage, file=sys.stderr)
@@ -172,7 +184,10 @@ def main():
         if not cleanup_ok:
             print('FAIL: fixture cleanup not confirmed; leaving unexpected paths untouched', file=sys.stderr)
     if ok and cleanup_ok:
-        print('PASS: actual packaged Manager rootless user service enrollment, restart and cleanup')
+        if compose:
+            print('PASS: actual packaged Manager user service served complete three-receipt reviewed task; same PID and exact unit, guarded cleanup')
+        else:
+            print('PASS: actual packaged Manager rootless user service enrollment, restart and cleanup')
         return 0
     return 1
 

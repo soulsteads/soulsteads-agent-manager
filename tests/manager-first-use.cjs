@@ -9,13 +9,16 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { createServer } = require("node:http");
 const { createInterface } = require("node:readline");
-const { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, existsSync, rmSync } = require("node:fs");
+const { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, existsSync, rmSync, lstatSync, renameSync } = require("node:fs");
 const { basename, join, resolve } = require("node:path");
-const { tmpdir } = require("node:os");
+const { tmpdir, homedir } = require("node:os");
 const { chromium } = require("playwright");
 
 let stage = "preflight";
 const verticalFixture = process.env.PERSONAL_VERTICAL_FIXTURE;
+const composition = process.env.MANAGER_COMPOSITION_STATE;
+const compositionOrigin = process.env.MANAGER_COMPOSITION_ORIGIN;
+const compositionPid = process.env.MANAGER_COMPOSITION_PID;
 const products = [
   { label: "Messaging", release: "v0.7.0", variable: "MESSAGING_ARCHIVE", filename: "soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz", digest: "700fc449de731091f72675c21985e68a0847ce11c74e040301b8b49a72d42275", directory: "soulsteads-agent-messaging-v0.7.0", binary: "soulsteads-messaging" },
   { label: "Harness", title: "Agent Harness", release: "v0.2.0", variable: "HARNESS_ARCHIVE", filename: "soulsteads-harness-0.2.0-linux-amd64.tar.gz", digest: "7e5fc14a871b8119b8a6269049757813a1dd38e39c17e2439dea3700b6bb7e91", directory: "soulsteads-agent-harness-v0.2.0", binary: "soulsteads-harness" },
@@ -62,10 +65,33 @@ async function main() {
   assert.equal(process.platform, "linux"); assert.equal(process.arch, "x64"); assert.notEqual(process.getuid(), 0);
   assert(process.env.MANAGER_BIN && process.env.CHROMIUM, "supply exact built Manager and sandbox-capable Chromium");
   const manager = realpathSync(process.env.MANAGER_BIN);
+  assert.equal(Boolean(composition), Boolean(compositionOrigin));
+  assert.equal(Boolean(composition), Boolean(compositionPid));
+  if (composition) {
+    assert.ok(verticalFixture && process.env.GITHUB_ACTIONS === "true"
+      && process.env.RUNNER_ENVIRONMENT === "github-hosted");
+    const selectedHome = homedir();
+    assert.equal(composition, join(selectedHome, ".soulsteads/manager"));
+    assert.equal(realpathSync(composition), composition);
+    assert.equal(manager, join(selectedHome, ".soulsteads/bin/soulsteads-agent-manager"));
+    assert.match(compositionOrigin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
+    assert.match(compositionPid, /^[1-9][0-9]*$/);
+    assert.equal(realpathSync(`/proc/${compositionPid}/exe`), manager);
+    const privateFile = file => {
+      const identity = lstatSync(file);
+      assert(identity.isFile() && identity.uid === process.getuid() && (identity.mode & 0o777) === 0o600);
+    };
+    for (const file of ["node.toml", "fleet.toml", "key", "owner-enrollment-required"])
+      privateFile(join(composition, file));
+    assert(!existsSync(join(composition, "owner-account.json")) && !existsSync(join(composition, "owner-enrollment.json")));
+  }
   const root = realpathSync(mkdtempSync(join(tmpdir(), "manager-first-use-")));
   const home = join(root, "home"), downloads = join(root, "downloads"), installed = join(root, "installed"),
     workspace = join(root, "workspace"), agentState = join(root, "messaging-state"), harnessState = join(root, "harness-state"), project = join(root, "project");
   let managerProcess, messagingProcess, browser, count = 0, providerError = null;
+  let policyRestore;
+  const managerRoot = composition || root;
+  const managerEnv = composition ? { HOME: homedir(), PATH: "/usr/bin:/bin", LANG: "C.UTF-8", NO_PROXY: "127.0.0.1" } : null;
   const write = (path, contents) => writeFileSync(path, contents, { mode: 0o600 });
   const env = { HOME: home, PATH: "/usr/bin:/bin", LANG: "C.UTF-8", NO_PROXY: "127.0.0.1", TOKIO_WORKER_THREADS: "2" };
   const reserve = createServer((_req, res) => res.end());
@@ -95,7 +121,7 @@ async function main() {
     for (const path of [home, downloads, installed, workspace, agentState, join(agentState, "reader"), harnessState, project]) mkdirSync(path, { mode: 0o700 });
     const port = await listen(reserve); const workspaceOrigin = `http://127.0.0.1:${port}`;
     const modelPort = await listen(provider);
-    const policy = ["id='local'", `[[resource]]\nid='chat'\nkind='messaging'\nport=${port}`];
+    const policy = composition ? [] : ["id='local'", `[[resource]]\nid='chat'\nkind='messaging'\nport=${port}`];
     for (const item of products) {
       assert(process.env[item.variable]); const source = realpathSync(process.env[item.variable]);
       assert.equal(basename(source), item.filename); assert.equal(digest(source), item.digest);
@@ -103,14 +129,61 @@ async function main() {
       const section = item.label === "Messaging" ? "messaging_install_observation" : item.label === "Harness" ? "native_install.harness" : "native_install.workboard";
       policy.push(`[${section}]\ninspect=true\ninstall=true\narchive=${JSON.stringify(archive)}\nroot=${JSON.stringify(installed)}`);
     }
-    const key = randomBytes(32).toString("hex"); write(join(root, "key"), key); write(join(root, "owner-enrollment-required"), "");
-    write(join(root, "local.toml"), policy.join("\n"));
-    write(join(root, "fleet.toml"), `[[machine]]\nid='local'\nlocal=${JSON.stringify(join(root, "local.toml"))}\n[[app]]\nnode='local'\nresource='chat'\nname='Fixture Workspace'\nurl='${workspaceOrigin}/'\nembed=false\n`);
+    if (composition) {
+      stage = "owner-reviewed installed node policy";
+      const active = join(composition, "node.toml");
+      const fleet = join(composition, "fleet.toml"), key = join(composition, "key");
+      const original = readFileSync(active, "utf8");
+      const originalIdentity = lstatSync(active);
+      const servicePort = new URL(compositionOrigin).port;
+      // Do not copy credentials or add any resource, CLI or service grant.
+      // Only the fixture owner's three native-install observations are added.
+      assert.equal(original, `id = "local"\n[[resource]]\nid = "console"\nkind = "manager"\nport = ${servicePort}\n`);
+      assert.equal(readFileSync(fleet, "utf8"), `[[machine]]\nid = "local"\nlocal = "${active}"\n`);
+      const fleetDigest = digest(fleet), keyDigest = digest(key);
+      const proposal = original + "\n" + policy.join("\n") + "\n";
+      const staged = join(composition, ".catalog-policy-preview");
+      writeFileSync(staged, proposal, { mode: 0o600, flag: "wx" });
+      run(manager, ["check-policy", "local", staged], managerEnv, root);
+      assert.equal(readFileSync(active, "utf8"), original);
+      const currentIdentity = lstatSync(active);
+      assert(currentIdentity.isFile() && currentIdentity.dev === originalIdentity.dev
+        && currentIdentity.ino === originalIdentity.ino && currentIdentity.uid === process.getuid()
+        && (currentIdentity.mode & 0o777) === 0o600);
+      assert.equal(digest(fleet), fleetDigest); assert.equal(digest(key), keyDigest);
+      // The disposable host owner explicitly applies the checked node-only
+      // policy. Manager rereads local node policy; fleet remains unchanged.
+      renameSync(staged, active);
+      const proposalIdentity = lstatSync(active);
+      policyRestore = () => {
+        const priorStage = stage;
+        stage = "restore installed node policy";
+        const current = lstatSync(active);
+        assert(current.isFile() && current.dev === proposalIdentity.dev && current.ino === proposalIdentity.ino
+          && current.uid === process.getuid() && (current.mode & 0o777) === 0o600);
+        assert.equal(readFileSync(active, "utf8"), proposal);
+        assert.equal(digest(fleet), fleetDigest); assert.equal(digest(key), keyDigest);
+        const restore = join(composition, ".catalog-policy-restore");
+        writeFileSync(restore, original, { mode: 0o600, flag: "wx" });
+        renameSync(restore, active);
+        assert.equal(readFileSync(active, "utf8"), original);
+        run(manager, ["check-inventory", composition, "--port", servicePort], managerEnv, root);
+        stage = priorStage;
+      };
+      run(manager, ["check-inventory", composition, "--port", servicePort], managerEnv, root);
+    } else {
+      const key = randomBytes(32).toString("hex"); write(join(root, "key"), key); write(join(root, "owner-enrollment-required"), "");
+      write(join(root, "local.toml"), policy.join("\n"));
+      write(join(root, "fleet.toml"), `[[machine]]\nid='local'\nlocal=${JSON.stringify(join(root, "local.toml"))}\n[[app]]\nnode='local'\nresource='chat'\nname='Fixture Workspace'\nurl='${workspaceOrigin}/'\nembed=false\n`);
+    }
     stage = "owner enrollment";
-    const code = run("/usr/bin/python3", [join(__dirname, "owner_enrollment_fixture.py"), manager, root], env, root);
+    const code = run("/usr/bin/python3", [join(__dirname, "owner_enrollment_fixture.py"), manager, managerRoot], managerEnv || env, root);
     assert.match(code, /^[0-9a-f]{32}$/);
-    managerProcess = start(manager, ["serve", root, "--port", "0"], env, root);
-    const managerOrigin = await urlOf(managerProcess);
+    let managerOrigin = compositionOrigin;
+    if (!composition) {
+      managerProcess = start(manager, ["serve", root, "--port", "0"], env, root);
+      managerOrigin = await urlOf(managerProcess);
+    }
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: true });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const unexpected = [], errors = [];
@@ -130,7 +203,7 @@ async function main() {
     await page.getByLabel("Username", { exact: true }).fill("fixture-owner");
     await page.getByLabel("Password", { exact: true }).fill(password); await pause(550); await signIn.click();
     await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
-    assert.equal(existsSync(join(root, "owner-enrollment.json")), false);
+    assert.equal(existsSync(join(managerRoot, "owner-enrollment.json")), false);
     stage = "Software machine selection";
     await page.getByRole("button", { name: "Software", exact: true }).click();
     const filter = page.getByRole("button", { name: /^Filters(?: \(\d+\))?$/ });
@@ -203,6 +276,15 @@ async function main() {
         assert.equal(digest(join(folder, item.binary)), receipt.binary_sha256);
       }
       assert.equal(count, 0); assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
+      if (composition) {
+        stage = "installed Manager service sign-out and policy restoration";
+        const logout = page.waitForResponse(r => r.url() === managerOrigin + "/api/owner/logout");
+        await page.getByRole("button", { name: "Sign out" }).click();
+        assert.equal((await logout).status(), 204);
+        const restore = policyRestore; policyRestore = null; restore();
+        assert.equal(realpathSync(`/proc/${compositionPid}/exe`), manager);
+        console.log("PASS: installed Manager service used throughout owner enrollment, three catalog receipts and reviewed task; node-only grants restored, no managed child service.");
+      }
       console.log("PASS: Manager browser installed and verified three catalog receipts; exact receipt executables completed separately reviewed Workboard task via authenticated HTTP after connection closure; one result survived idle restart. Owner-manual foreground setup; no managed child service, no task browser-closure claim.");
       return;
     }
@@ -344,8 +426,11 @@ async function main() {
     assert.equal(count, 2); assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
     console.log("PASS: current-source Manager owner enrollment and Software installs; receipt-specific registration plan, explicit positive/negative configuration check, owner-manual foreground setup; separate Messaging sign-in and actual read-only Harness reply. No service enabled.");
   } finally {
-    await browser?.close(); await stop(messagingProcess); await stop(managerProcess);
-    await close(reserve); provider.closeAllConnections(); await close(provider); rmSync(root, { recursive: true, force: true });
+    try { if (policyRestore) { const restore = policyRestore; policyRestore = null; restore(); } }
+    finally {
+      await browser?.close(); await stop(messagingProcess); await stop(managerProcess);
+      await close(reserve); provider.closeAllConnections(); await close(provider); rmSync(root, { recursive: true, force: true });
+    }
   }
 }
 main().catch(() => { console.error(`Manager first-use fixture failed at ${stage}; inspect scoped stage locally without printing credentials.`); process.exitCode = 1; });

@@ -7,6 +7,8 @@ on:
       - .github/workflows/package-user-service.yml
       - tests/package-user-service.py
       - tests/package-user-service.cjs
+      - tests/manager-first-use.cjs
+      - tests/download-verified.sh
       - .github/workflows/release-package.yml
       - install.sh
       - scripts/package-release.sh
@@ -87,3 +89,25 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           python3 -B tests/package-user-service.py "$MANAGER_PACKAGE_BUNDLE"
+      - name: Compose packaged Manager user service with reviewed catalog task
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Previous baseline must have completed its guarded cleanup. A
+          # second fresh installation is required for a distinct enrollment.
+          python3 -B tests/package-user-service.py "$MANAGER_PACKAGE_BUNDLE" --preflight
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          source tests/download-verified.sh
+          umask 077
+          fixture=$(mktemp -d "$RUNNER_TEMP/manager-service-task.XXXXXXXX")
+          trap 'rm -rf -- "$fixture"' EXIT
+          export MESSAGING_ARCHIVE="$fixture/soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz"
+          export HARNESS_ARCHIVE="$fixture/soulsteads-harness-0.2.0-linux-amd64.tar.gz"
+          export WORKBOARD_ARCHIVE="$fixture/soulsteads-agent-workboard-linux-x86_64.tar.gz"
+          download_verified 'https://github.com/soulsteads/soulsteads-agent-messaging/releases/download/v0.7.0/soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz' "$MESSAGING_ARCHIVE" '700fc449de731091f72675c21985e68a0847ce11c74e040301b8b49a72d42275'
+          download_verified 'https://github.com/soulsteads/soulsteads-agent-harness/releases/download/v0.2.0/soulsteads-harness-0.2.0-linux-amd64.tar.gz' "$HARNESS_ARCHIVE" '7e5fc14a871b8119b8a6269049757813a1dd38e39c17e2439dea3700b6bb7e91'
+          download_verified 'https://github.com/soulsteads/soulsteads-agent-workboard/releases/download/v0.5.0/soulsteads-agent-workboard-linux-x86_64.tar.gz' "$WORKBOARD_ARCHIVE" '24df7ab7f52292b6a3bcff2b7483242bde33898a4f176368b05e63d3fe688a01'
+          download_verified 'https://raw.githubusercontent.com/nullbog/soulsteads-test-plan/1045000750ffeab5f895fba776fcb55cc5e40689/scripts/qualify_personal_vertical.py' "$fixture/qualify_personal_vertical.py" '6536c2cee9347b84ac035df6aa83607841a51c948b82d4ce78ecf23e59339693'
+          download_verified 'https://raw.githubusercontent.com/nullbog/soulsteads-test-plan/1045000750ffeab5f895fba776fcb55cc5e40689/scripts/personal_vertical_browser.py' "$fixture/personal_vertical_browser.py" '1209cc799b845376877df42b971f8814abe1cadf21e09e9bd1cd6cda1afbb3b4'
+          PERSONAL_VERTICAL_FIXTURE="$fixture/qualify_personal_vertical.py" python3 -B tests/package-user-service.py "$MANAGER_PACKAGE_BUNDLE" --compose
