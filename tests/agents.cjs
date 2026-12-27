@@ -328,6 +328,16 @@ test("first-run Agents offers setup without mislabeling filtered or unavailable 
   await withFleet(async ({ page, click, showFilters, content, heading, noOverflow, fixtureRoot, write }) => {
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 760 });
+      await click("Overview");
+      await heading("Manager is running. Add your first team tool.").waitFor();
+      await click("Register Workboard");
+      await heading("Setup").waitFor();
+      assert.equal(await page.getByLabel("Machine registration").inputValue(), "existing");
+      assert.equal(await page.getByLabel("Machine ID").inputValue(), "local");
+      assert.equal(await page.locator('select[name="kind"]').inputValue(), "workboard");
+      assert.equal(await page.getByLabel("Resource ID").inputValue(), "team-board");
+      assert.equal(await page.getByLabel("Loopback TCP port").inputValue(), "7878");
+      assert.equal(await page.getByLabel("Native web URL (optional)").inputValue(), "http://127.0.0.1:7878/");
       await click("Agents");
       const firstRun = heading("No agents registered yet");
       await firstRun.waitFor();
