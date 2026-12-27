@@ -7,6 +7,11 @@ import shutil
 import sys
 import tomllib
 
+# Build-time helper, pinned and verified in vendor/soulsteads-platform.sha256.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor" / "soulsteads-platform"))
+from platform_release import generate_checksums, read_manifest
+
 name = "soulsteads-agent-manager"
 platforms = {
     "linux-x86_64": "amd64",
@@ -53,8 +58,9 @@ for artifact, _ in verified:
 abi_path = output / "GLIBC-MINIMUM"
 abi_path.write_text("\n".join(abi) + "\n")
 verified.append((abi_path, hashlib.sha256(abi_path.read_bytes()).hexdigest()))
-(output / "SHA256SUMS").write_text("".join(
-    f"{digest}  {artifact.name}\n"
-    for artifact, digest in sorted(verified, key=lambda entry: entry[0].name)
-))
+expected_digests = {artifact.name: digest for artifact, digest in verified}
+manifest = generate_checksums(output, expected_digests)
+if read_manifest(manifest.read_bytes(), expected_digests) != expected_digests:
+    manifest.unlink()
+    raise ValueError("Copied artifact checksum differs from the verified staged digest")
 print(f"Verified four archives, two Debian packages and the Linux ABI floor for {name} {version}.")
