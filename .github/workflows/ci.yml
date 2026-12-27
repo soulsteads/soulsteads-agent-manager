@@ -207,4 +207,24 @@ jobs:
           export MESSAGING_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz"
           export HARNESS_ARCHIVE="$RUNNER_TEMP/soulsteads-harness-0.2.0-linux-amd64.tar.gz"
           node tests/manager-first-use.cjs
+      - name: Verify a separately reviewed task using three Manager-installed catalog receipts
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          export MANAGER_BIN="$(realpath target/debug/soulsteads-agent-manager)"
+          export MESSAGING_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz"
+          export HARNESS_ARCHIVE="$RUNNER_TEMP/soulsteads-harness-0.2.0-linux-amd64.tar.gz"
+          export WORKBOARD_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-workboard-linux-x86_64.tar.gz"
+          source tests/download-verified.sh
+          umask 077
+          fixture=$(mktemp -d "$RUNNER_TEMP/manager-catalog-task.XXXXXXXX")
+          trap 'rm -rf -- "$fixture"' EXIT
+          # Exact public test-plan revision already qualified on the pinned
+          # v0.7/v0.2/v0.5 HTTP control; no branch or caller-selected URL.
+          download_verified 'https://raw.githubusercontent.com/nullbog/soulsteads-test-plan/1045000750ffeab5f895fba776fcb55cc5e40689/scripts/qualify_personal_vertical.py' "$fixture/qualify_personal_vertical.py" '6536c2cee9347b84ac035df6aa83607841a51c948b82d4ce78ecf23e59339693'
+          download_verified 'https://raw.githubusercontent.com/nullbog/soulsteads-test-plan/1045000750ffeab5f895fba776fcb55cc5e40689/scripts/personal_vertical_browser.py' "$fixture/personal_vertical_browser.py" '1209cc799b845376877df42b971f8814abe1cadf21e09e9bd1cd6cda1afbb3b4'
+          PERSONAL_VERTICAL_FIXTURE="$fixture/qualify_personal_vertical.py" node tests/manager-first-use.cjs
       - run: target/debug/soulsteads-agent-manager --version

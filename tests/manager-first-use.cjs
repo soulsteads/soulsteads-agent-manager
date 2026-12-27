@@ -15,9 +15,14 @@ const { tmpdir } = require("node:os");
 const { chromium } = require("playwright");
 
 let stage = "preflight";
+const verticalFixture = process.env.PERSONAL_VERTICAL_FIXTURE;
 const products = [
   { label: "Messaging", release: "v0.7.0", variable: "MESSAGING_ARCHIVE", filename: "soulsteads-agent-messaging-v0.7.0-linux-x86_64.tar.gz", digest: "700fc449de731091f72675c21985e68a0847ce11c74e040301b8b49a72d42275", directory: "soulsteads-agent-messaging-v0.7.0", binary: "soulsteads-messaging" },
   { label: "Harness", title: "Agent Harness", release: "v0.2.0", variable: "HARNESS_ARCHIVE", filename: "soulsteads-harness-0.2.0-linux-amd64.tar.gz", digest: "7e5fc14a871b8119b8a6269049757813a1dd38e39c17e2439dea3700b6bb7e91", directory: "soulsteads-agent-harness-v0.2.0", binary: "soulsteads-harness" },
+  ...(verticalFixture ? [{ label: "Workboard", release: "v0.5.0", variable: "WORKBOARD_ARCHIVE",
+    filename: "soulsteads-agent-workboard-linux-x86_64.tar.gz",
+    digest: "24df7ab7f52292b6a3bcff2b7483242bde33898a4f176368b05e63d3fe688a01",
+    directory: "soulsteads-agent-workboard-v0.5.0", binary: "soulsteads-workboard" }] : []),
 ];
 const prompt = "Read notes.txt and report the project marker.";
 const marker = "manager-fixture-amber-27";
@@ -95,7 +100,7 @@ async function main() {
       assert(process.env[item.variable]); const source = realpathSync(process.env[item.variable]);
       assert.equal(basename(source), item.filename); assert.equal(digest(source), item.digest);
       const archive = join(downloads, item.filename); copyFileSync(source, archive); assert.equal(digest(archive), item.digest);
-      const section = item.label === "Messaging" ? "messaging_install_observation" : "native_install.harness";
+      const section = item.label === "Messaging" ? "messaging_install_observation" : item.label === "Harness" ? "native_install.harness" : "native_install.workboard";
       policy.push(`[${section}]\ninspect=true\ninstall=true\narchive=${JSON.stringify(archive)}\nroot=${JSON.stringify(installed)}`);
     }
     const key = randomBytes(32).toString("hex"); write(join(root, "key"), key); write(join(root, "owner-enrollment-required"), "");
@@ -132,6 +137,7 @@ async function main() {
     if (await filter.isVisible() && await filter.getAttribute("aria-expanded") === "false") await filter.click();
     await page.locator('#machine option[value="local"]').waitFor({ state: "attached" });
     await page.getByLabel("Machine", { exact: true }).selectOption("local");
+    const receiptDigests = new Map();
     for (const item of products) {
       stage = `install ${item.label} ${item.release}`;
       const folder = join(installed, item.directory); const binary = join(folder, item.binary);
@@ -140,7 +146,10 @@ async function main() {
       const confirm = page.getByRole("button", { name: `Confirm ${item.label} installation` }); await confirm.waitFor();
       assert.equal(existsSync(folder), false); await confirm.click();
       await page.getByText(`${item.label} binary and receipt verified.`, { exact: false }).waitFor({ timeout: 60000 });
-      const receipt = JSON.parse(readFileSync(join(folder, "install-receipt.json"), "utf8"));
+      const receiptFile = join(folder, "install-receipt.json");
+      const receipt = JSON.parse(readFileSync(receiptFile, "utf8"));
+      receiptDigests.set(receiptFile, digest(receiptFile));
+      assert.equal(receipt.install_directory, folder);
       assert.equal(receipt.release, item.release); assert.equal(receipt.archive_sha256, item.digest);
       assert.equal(receipt.binary_sha256, digest(binary)); assert.equal(receipt.service_started, false); assert.equal(receipt.installed, true);
       assert(run(binary, ["--version"], env, root).includes(item.release.slice(1)));
@@ -149,10 +158,53 @@ async function main() {
       await card.getByText("Installed binary matches its recorded receipt.", { exact: false }).waitFor();
       await card.getByText(item.label === "Harness" ? "Runtime: no process or service is started by this installation." : "Service and app readiness: not checked by the installer.", { exact: true }).waitFor();
       assert.equal(receipt.runtime_checked, false);
-      const guide = card.getByRole("link", { name: `Set up the installed ${item.label} ${item.release}`, exact: true });
-      const anchor = item.label === "Messaging" ? "use-the-installed-messaging-v070" : "use-the-installed-harness-v020";
-      assert.equal(await guide.getAttribute("href"), `https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#${anchor}`);
-      assert.equal(await card.getByRole("link", { name: /^Setup and usage for/ }).count(), 0);
+      if (item.label === "Workboard") {
+        const guide = card.getByRole("link", { name: "Setup and usage for v0.5.0", exact: true });
+        assert.equal(await guide.getAttribute("href"),
+          "https://github.com/soulsteads/soulsteads-agent-workboard/blob/v0.5.0/docs/operations.md#quickstart-options");
+      } else {
+        const guide = card.getByRole("link", { name: `Set up the installed ${item.label} ${item.release}`, exact: true });
+        const anchor = item.label === "Messaging" ? "use-the-installed-messaging-v070" : "use-the-installed-harness-v020";
+        assert.equal(await guide.getAttribute("href"), `https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/managed-software.md#${anchor}`);
+        assert.equal(await card.getByRole("link", { name: /^Setup and usage for/ }).count(), 0);
+      }
+    }
+    if (verticalFixture) {
+      // This distinct opt-in lane consumes only exact receipt binaries. The
+      // unchanged two-product first-use test remains a separate CI step.
+      stage = "verify catalog reviewed-task source";
+      const script = realpathSync(verticalFixture);
+      const helper = join(resolve(script, ".."), "personal_vertical_browser.py");
+      // Independent Git-object readback of the qualified public test-plan
+      // commit 1045000750ffeab5f895fba776fcb55cc5e40689 (no dynamic branch).
+      assert.equal(basename(script), "qualify_personal_vertical.py");
+      assert.equal(digest(script), "6536c2cee9347b84ac035df6aa83607841a51c948b82d4ce78ecf23e59339693");
+      assert.equal(digest(helper), "1209cc799b845376877df42b971f8814abe1cadf21e09e9bd1cd6cda1afbb3b4");
+      const [messaging, harness, workboard] = products.map(item => realpathSync(join(installed, item.directory, item.binary)));
+      stage = "owner-manual reviewed task using Manager receipt binaries";
+      const results = JSON.parse(execFileSync("/usr/bin/timeout", ["--kill-after=10s", "180s",
+        "/usr/bin/python3", "-B", script, "--messaging-version", "0.7.0", "--harness-version", "0.2.0",
+        "--client", "http", "--messaging", messaging, "--harness", harness, "--workboard", workboard],
+        { env, cwd: root, encoding: "utf8", timeout: 195000, stdio: ["ignore", "pipe", "pipe"] }));
+      assert.equal(results.qualification_lane, "manager_catalog_control");
+      assert.equal(results.browser_versions, null);
+      assert.equal(results.workboard_state, "done");
+      assert.equal(results.workboard_artifact_manifest_verified, true);
+      assert.equal(results.harness_goal_verification, "verified");
+      assert.deepEqual(results.provider_steps, ["write_file", "discover_board", "submit_board", "assistant_final"]);
+      assert.equal(results.actual_file_writes, 1); assert.equal(results.result_count, 1);
+      assert.equal(results.idle_messaging_restart_readback, true);
+      // Receipt and installed executable must remain byte-identical after use.
+      for (const item of products) {
+        const folder = join(installed, item.directory);
+        const receiptFile = join(folder, "install-receipt.json");
+        assert.equal(digest(receiptFile), receiptDigests.get(receiptFile));
+        const receipt = JSON.parse(readFileSync(receiptFile, "utf8"));
+        assert.equal(digest(join(folder, item.binary)), receipt.binary_sha256);
+      }
+      assert.equal(count, 0); assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
+      console.log("PASS: Manager browser installed and verified three catalog receipts; exact receipt executables completed separately reviewed Workboard task via authenticated HTTP after connection closure; one result survived idle restart. Owner-manual foreground setup; no managed child service, no task browser-closure claim.");
+      return;
     }
     stage = "receipt-specific Workspace plan availability";
     await page.getByRole("button", { name: "Check local Messaging install" }).click();
