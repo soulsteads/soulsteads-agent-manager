@@ -2,7 +2,7 @@
 # Fresh trusted checkout only; review the Platform revision and manifest pin together.
 set -euo pipefail
 PLATFORM_COMMIT=ea2e08ec4a86508fa34d7a32b639c0ee8504b59a
-PLATFORM_MANIFEST_SHA=8bf09fd5a26c58cb73da33e2455e4a9bfdf489826db68e0b71f535b451654b21
+PLATFORM_MANIFEST_SHA=d83505a685b45ee7ea222678cb27a2a17aa44dca8bcbe88ae8028e5ae178aac6
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 [[ "$PLATFORM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
@@ -26,6 +26,20 @@ python3 -B platform/tooling/component_bundle.py verify-consumer \
   --bundle vendor/soulsteads-platform \
   --commit "$PLATFORM_COMMIT" \
   --component python-release \
+  --component python-cargo-deps \
   --component rust-systemd-literal \
   --manifest-sha256 "$PLATFORM_MANIFEST_SHA"
+# Exact shared Apache terms; preserve the upstream attribution in the root NOTICE.
+python3 -B - <<'PYLEGAL'
+from pathlib import Path
+def terms(path):
+    raw, marker, _ = Path(path).read_bytes().partition(b'END OF TERMS AND CONDITIONS')
+    if not marker:
+        raise SystemExit(f"missing Apache terms in {path}")
+    return raw.strip()
+if terms("LICENSE") != terms("platform/LICENSE"):
+    raise SystemExit("root Apache terms differ from Platform")
+if Path("NOTICE").read_bytes().count(Path("platform/NOTICE").read_bytes()) != 1:
+    raise SystemExit("root NOTICE must retain the Platform attribution exactly once")
+PYLEGAL
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)

@@ -6,10 +6,12 @@ Only the selected generated source snapshots are retained for reproducible
 builds and standalone source archives.
 
 - `python-release` supplies the release build helper; its source bytes are unchanged.
+- `python-cargo-deps` supplies the linked Cargo dependency-graph traversal for the notice collector. Manager still owns target-filtered metadata, dependency license/provenance admission, and native package checks.
 - `rust-systemd-literal` supplies pure inert Skillstore unit ExecStart argument formatting. Manager retains all product-specific policy, permissions, path admission, lifecycle and receipt checks.
 
-The bundle manifest SHA-256 is `8bf09fd5a26c58cb73da33e2455e4a9bfdf489826db68e0b71f535b451654b21`.
-The exact upstream Apache-2.0 license and NOTICE are beside this snapshot.
+The bundle manifest SHA-256 is `d83505a685b45ee7ea222678cb27a2a17aa44dca8bcbe88ae8028e5ae178aac6`.
+The root LICENSE covers the same Apache-2.0 terms and the root NOTICE
+retains the exact Platform attribution. Each is distributed once.
 No new Cargo dependency, runtime fetch, or service authorization is introduced.
 
 ## Verify a fresh Git checkout
@@ -33,7 +35,7 @@ provenance, digest and publication gates in place.
 
 A source archive includes the generated snapshot, not the submodule checkout.
 No network or Git history is required to use these build inputs. Verify the
-committed fallback bytes and upstream license/NOTICE pins before release tests:
+committed fallback bytes and consolidated root LICENSE/NOTICE pins before release tests:
 
 ```bash
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)

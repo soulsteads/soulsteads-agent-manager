@@ -1,6 +1,7 @@
 """Exercise Manager's real collector with disposable staged package fixtures."""
 from hashlib import sha256
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -51,11 +52,12 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(manifest["schema_version"], 1)
         sources = {
             "python-release": ("tooling/platform_release.py", "platform_release.py"),
+            "python-cargo-deps": ("tooling/platform_cargo_deps.py", "platform_cargo_deps.py"),
             "rust-systemd-literal": ("crates/platform-service/src/systemd_literal.rs", "systemd_literal.rs"),
         }
         self.assertEqual(set(manifest["components"]), set(sources))
         expected_files = {"soulsteads-platform/components.json",
-                          "soulsteads-platform.LICENSE", "soulsteads-platform.NOTICE"}
+                          "../LICENSE", "../NOTICE"}
         for name, (source, filename) in sources.items():
             rel = "soulsteads-platform/" + filename
             expected_files.add(rel)
@@ -70,6 +72,28 @@ class CollectorTests(unittest.TestCase):
             f"{sha256((vendor / path).read_bytes()).hexdigest()}  {path}"
             for path in expected_files
         })
+
+    def test_notice_traversal_preserves_normal_build_and_mixed_edges(self):
+        collector = runpy.run_path(str(ROOT / "scripts/cargo-release-notices.py"))
+        traversal = collector["linked_dependencies"]
+
+        def dep(package, *kinds):
+            return {"pkg": package, "dep_kinds": [{"kind": kind} for kind in kinds]}
+
+        graph = {"resolve": {"root": "app", "nodes": [
+            {"id": "app", "deps": [dep("normal", None), dep("build", "build"),
+                                     dep("mixed", "dev", None), dep("dev-only", "dev")]},
+            {"id": "normal", "deps": [dep("leaf", None), dep("mixed", None)]},
+            {"id": "build", "deps": [dep("leaf", "build")]},
+            {"id": "mixed", "deps": [dep("normal", None)]},
+            {"id": "leaf", "deps": []},
+            {"id": "dev-only", "deps": [dep("excluded-leaf", None)]},
+            {"id": "excluded-leaf", "deps": []},
+        ]}}
+        self.assertEqual(traversal(graph), {"normal", "build", "mixed", "leaf"})
+        graph["resolve"]["root"] = None
+        with self.assertRaisesRegex(ValueError, "Use the application manifest with a single root package"):
+            traversal(graph)
 
     def test_actual_aggregate_and_existing_destination(self):
         result = self.collect()
