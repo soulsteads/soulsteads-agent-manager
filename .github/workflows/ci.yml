@@ -27,8 +27,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Verify pinned Platform release helper
-        run: cd vendor && shasum -a 256 -c soulsteads-platform.sha256
+          submodules: false
+      - name: Verify pinned Platform submodule and source snapshots
+        run: bash scripts/verify-platform.sh
       - name: Cache locked Rust debug dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
