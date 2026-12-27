@@ -1,0 +1,81 @@
+name: Manager package and user-service qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/package-user-service.yml
+      - tests/package-user-service.py
+      - tests/package-user-service.cjs
+
+permissions:
+  contents: read
+
+jobs:
+  package-user-service:
+    # Explicitly limited to this reviewed, same-repository qualification draft.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/package-user-service'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify pinned Platform submodule and source snapshots
+        run: bash scripts/verify-platform.sh
+      - name: Cache locked Rust release dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+        with:
+          workspaces: . -> target
+          key: manager-release-ubuntu-24.04
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: 'false'
+      - name: Build exact current-source Linux release package
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -s):$(uname -m)" = Linux:x86_64
+          test "$(lsb_release -rs)" = 24.04
+          rustc --version
+          cargo build --release --locked --bin soulsteads-agent-manager
+          export TMPDIR="$RUNNER_TEMP"
+          bash scripts/package-release.sh target/release/soulsteads-agent-manager "$RUNNER_TEMP/manager-dist"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          bundle="soulsteads-agent-manager-v$version-linux-x86_64"
+          archive="$bundle.tar.gz"
+          deb="soulsteads-agent-manager_${version}_amd64.deb"
+          (
+            cd "$RUNNER_TEMP/manager-dist"
+            test "$(wc -l < SHA256SUMS)" -eq 2
+            grep -Eq "^[0-9a-f]{64}  $archive$" SHA256SUMS
+            grep -Eq "^[0-9a-f]{64}  $deb$" SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          umask 077
+          extract=$(mktemp -d "$RUNNER_TEMP/manager-unpack.XXXXXXXX")
+          tar -xzf "$RUNNER_TEMP/manager-dist/$archive" -C "$extract"
+          cmp "$extract/$bundle/bin/soulsteads-agent-manager" target/release/soulsteads-agent-manager
+          cmp "$extract/$bundle/install.sh" install.sh
+          test -s "$extract/$bundle/dependency-notices/INDEX.txt"
+          printf 'MANAGER_PACKAGE_BUNDLE=%s/%s\n' "$extract" "$bundle" >> "$GITHUB_ENV"
+          printf 'PASS: current-source package candidate %s at %s; not the published release\n' "$version" "$EXPECTED_SHA"
+      - name: Qualify actual user service if the ordinary user session exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/package-user-service.py "$MANAGER_PACKAGE_BUNDLE" --preflight
+          npm install --prefix "$RUNNER_TEMP/manager-browser" --ignore-scripts --no-audit --no-fund playwright@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          python3 -B tests/package-user-service.py "$MANAGER_PACKAGE_BUNDLE"
