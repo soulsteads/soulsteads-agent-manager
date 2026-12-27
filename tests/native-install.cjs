@@ -172,7 +172,7 @@ async function main() {
       assert.equal(observed.install_granted, true);
       assert.equal(observed.release, version);
       assert.equal(observed.expected_asset, basename(process.env[kind.toUpperCase() + "_ARCHIVE"]));
-      assert.equal(observed.detail, null);
+      assert.equal(Object.hasOwn(observed, "detail"), false);
       if (["workboard", "router"].includes(kind) && process.env.NATIVE_BROWSER === "1") {
         const { chromium } = require("playwright");
         browser ||= await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined, chromiumSandbox: true });

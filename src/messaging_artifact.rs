@@ -1407,6 +1407,14 @@ mod tests {
         let mut invalid = wire;
         invalid["detail"] = "unsupported_host".into();
         assert!(serde_json::from_value::<Status>(invalid).is_err());
+        let verified = Status::new(
+            NativeProduct::Workboard,
+            Observation::ArchiveVerified,
+            Some("fixture"),
+        );
+        let view = serde_json::to_value(verified.view())?;
+        assert_eq!(view["outcome"], "archive_verified");
+        assert!(view.get("detail").is_none());
         Ok(())
     }
 
