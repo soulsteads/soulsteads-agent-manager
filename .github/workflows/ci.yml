@@ -176,11 +176,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          download_verified() {
-            local url="$1" destination="$2" digest="$3"
-            curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 "$url" -o "$destination"
-            printf '%s  %s\n' "$digest" "$destination" | sha256sum -c -
-          }
+          python3 -B tests/download_verified.py
+          source tests/download-verified.sh
           export WORKBOARD_ARCHIVE="$RUNNER_TEMP/soulsteads-agent-workboard-linux-x86_64.tar.gz"
           download_verified 'https://github.com/soulsteads/soulsteads-agent-workboard/releases/download/v0.5.0/soulsteads-agent-workboard-linux-x86_64.tar.gz' "$WORKBOARD_ARCHIVE" '24df7ab7f52292b6a3bcff2b7483242bde33898a4f176368b05e63d3fe688a01'
           export ROUTER_ARCHIVE="$RUNNER_TEMP/soulsteads-model-router-linux-x86_64.tar.gz"
