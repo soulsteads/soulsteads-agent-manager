@@ -204,6 +204,7 @@ pub fn restore(archive: &Path, home: &Path, sha: &str, cli: &Path) -> Result<()>
         cli.is_absolute() && sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit()),
         "invalid CLI or digest"
     );
+    let sha = sha.to_ascii_lowercase();
     let dir = parent(home)?;
     parent(archive)?;
     let m = archive.symlink_metadata()?;
@@ -252,6 +253,6 @@ pub fn restore(archive: &Path, home: &Path, sha: &str, cli: &Path) -> Result<()>
         Ok(())
     })();
     result.context("restore incomplete; retain destination for inspection, do not activate")?;
-    receipt(commit, sha);
+    receipt(commit, &sha);
     Ok(())
 }

@@ -74,9 +74,26 @@ class Recovery(unittest.TestCase):
             received = root / 'received.bundle'
             shutil.copy2(archive, received)
             restore = [manager, 'restore', received, copy, '--cli', cli, '--sha256']
-            call(*restore, '0' * 64, ok=False)
+            self.assertIn('digest mismatch', call(*restore, '0' * 64, ok=False))
+            self.assertIn('invalid CLI or digest', call(*restore, 'G' * 64, ok=False))
             self.assertFalse(copy.exists())
-            self.assertEqual(json.loads(call(*restore, receipt['sha256'], umask=0))['commit'], head)
+            changed = root / 'changed.bundle'
+            shutil.copy2(received, changed)
+            changed.write_bytes(changed.read_bytes() + b'changed')
+            self.assertIn('digest mismatch', call(
+                manager, 'restore', changed, copy, '--cli', cli, '--sha256',
+                receipt['sha256'].upper(), ok=False))
+            self.assertFalse(copy.exists())
+            lower_copy = root / 'restored-lowercase'
+            lower = json.loads(call(manager, 'restore', received, lower_copy, '--cli', cli,
+                                    '--sha256', receipt['sha256']))
+            self.assertEqual(lower, receipt)
+            # SHA-256 digests are hexadecimal; letter case does not change the bytes.
+            upper = receipt['sha256'].upper()
+            self.assertNotEqual(upper, receipt['sha256'])
+            restored = json.loads(call(*restore, upper, umask=0))
+            self.assertEqual(restored['commit'], head)
+            self.assertEqual(restored['sha256'], receipt['sha256'])
             self.assertEqual(call('git', '-C', copy, 'rev-parse', 'HEAD'), head)
             self.assertEqual(call('git', '-C', copy, 'rev-parse', 'HEAD^'), original)
             git_dir = copy / '.git'
