@@ -145,9 +145,9 @@ jobs:
           fixture=$(mktemp -d "$RUNNER_TEMP/manager-first-run.XXXXXXXX")
           trap 'rm -rf -- "$fixture"' EXIT
           cd "$fixture"
-          node --test --test-name-pattern '^first-run Agents offers setup without mislabeling filtered or unavailable inventory$' "$checkout/tests/agents.cjs" | tee agents.log
+          node --test --test-reporter=tap --test-name-pattern '^first-run Agents offers setup without mislabeling filtered or unavailable inventory$' "$checkout/tests/agents.cjs" | tee agents.log
           grep -Fx '# pass 1' agents.log
-          node --test --test-name-pattern '^(Manager registration produces a TCP-only policy the real node accepts|add to an installed machine without repeating its node or machine identity)$' "$checkout/tests/setup.cjs" | tee setup.log
+          node --test --test-reporter=tap --test-name-pattern '^(Manager registration produces a TCP-only policy the real node accepts|add to an installed machine without repeating its node or machine identity)$' "$checkout/tests/setup.cjs" | tee setup.log
           grep -Fx '# pass 2' setup.log
       - name: Verify Software and SSH Workboard recovery in Chromium
         if: runner.os == 'Linux' && runner.arch == 'X64'
