@@ -7,14 +7,22 @@ on:
       - .github/workflows/package-user-service.yml
       - tests/package-user-service.py
       - tests/package-user-service.cjs
+      - .github/workflows/release-package.yml
+      - install.sh
+      - scripts/package-release.sh
+      - scripts/cargo-release-notices.py
+      - tests/owner_enrollment_fixture.py
+      - tests/fleet.py
+      - Cargo.toml
+      - Cargo.lock
 
 permissions:
   contents: read
 
 jobs:
   package-user-service:
-    # Explicitly limited to this reviewed, same-repository qualification draft.
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/package-user-service'
+    # Same-repository PRs only; the path filter limits package/service qualification.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
