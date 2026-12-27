@@ -132,6 +132,23 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
           MANAGER_BIN=target/debug/soulsteads-agent-manager node tests/owner-browser.cjs
+      - name: Verify first-run Overview and Setup registration in Chromium
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          export MANAGER_BIN="$(realpath target/debug/soulsteads-agent-manager)"
+          test -x "$CHROMIUM" && test -x "$MANAGER_BIN"
+          checkout="$PWD"
+          fixture=$(mktemp -d "$RUNNER_TEMP/manager-first-run.XXXXXXXX")
+          trap 'rm -rf -- "$fixture"' EXIT
+          cd "$fixture"
+          node --test --test-name-pattern '^first-run Agents offers setup without mislabeling filtered or unavailable inventory$' "$checkout/tests/agents.cjs" | tee agents.log
+          grep -Fx '# pass 1' agents.log
+          node --test --test-name-pattern '^(Manager registration produces a TCP-only policy the real node accepts|add to an installed machine without repeating its node or machine identity)$' "$checkout/tests/setup.cjs" | tee setup.log
+          grep -Fx '# pass 2' setup.log
       - name: Verify Software and SSH Workboard recovery in Chromium
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
