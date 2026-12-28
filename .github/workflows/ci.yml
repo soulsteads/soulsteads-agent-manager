@@ -48,6 +48,12 @@ jobs:
           cargo clippy --locked --no-default-features --features team-identity-pilot --test team_identity_pilot -- -D warnings
           cargo test --locked --features team-identity-pilot --test team_identity_pilot
           cargo test --locked --no-default-features --features team-identity-pilot --test team_identity_pilot
+      - name: Qualify read-only synthetic control-plane HTTP pilot
+        run: |
+          cargo clippy --locked --features team-control-plane-pilot --test team_identity_pilot -- -D warnings
+          cargo clippy --locked --no-default-features --features team-control-plane-pilot --test team_identity_pilot -- -D warnings
+          cargo test --locked --features team-control-plane-pilot --test team_identity_pilot
+          cargo test --locked --no-default-features --features team-control-plane-pilot --test team_identity_pilot
       - name: Verify read-only administrator policy as the unprivileged runner
         if: runner.os == 'Linux'
         shell: bash

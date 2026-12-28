@@ -575,3 +575,6 @@ fn invalid_fixture_paths_schema_and_membership_transaction_fail_closed() -> Resu
     assert!(fixture.open().is_err());
     Ok(())
 }
+
+#[cfg(feature = "team-control-plane-pilot")]
+mod control_plane;

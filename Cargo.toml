@@ -16,6 +16,8 @@ vault = ["dep:age", "dep:base64", "dep:ssh-key"]
 readiness-projection-pilot = []
 # Synthetic integration-test target only; no runtime wiring.
 team-identity-pilot = []
+# Opt-in synthetic loopback HTTP fixture; no production router registration.
+team-control-plane-pilot = ["team-identity-pilot"]
 
 [dependencies]
 age = { version = "=0.13.0", default-features = false, optional = true }
