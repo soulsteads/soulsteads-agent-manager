@@ -136,6 +136,7 @@ jobs:
           grep -Fx 'test admin_static::tests::real_root_owned_offline_inventory ... ok' "$log"
           test "$before" = "$(sha256sum "$fixture/local/fleet.toml" "$fixture/local/node.toml" "$state/node.toml")"
       - run: cargo build --locked
+      - run: python3 -B -W error tests/router_launch_origin.py
       - run: python3 tests/fleet.py
       - run: python3 tests/owner_cli.py
       - run: python3 tests/install.py

@@ -5,9 +5,9 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-pub(super) fn csp(fleet: &Fleet) -> anyhow::Result<axum::http::HeaderValue> {
+pub(super) fn csp(fleet: &Fleet, direct_console: bool) -> anyhow::Result<axum::http::HeaderValue> {
     let mut policy = "default-src 'self'; frame-src https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'".to_owned();
-    if cfg!(feature = "vault") {
+    if cfg!(feature = "vault") && direct_console {
         let ports: std::collections::BTreeSet<_> = fleet
             .app
             .iter()
@@ -29,6 +29,7 @@ pub(super) async fn list(State(app): State<App>) -> Json<Value> {
             .map(|binding| {
                 let mut item = json!(binding);
                 if cfg!(feature = "vault")
+                    && app.direct_console
                     && binding.router_dashboard_key.is_some()
                     && binding.launch_socket().is_some()
                 {
@@ -52,6 +53,10 @@ pub(super) async fn issue(
     }
     #[cfg(feature = "vault")]
     {
+        // Vault-backed Router launches are defined only for the direct local console.
+        if !app.direct_console {
+            return Err(Code::NOT_FOUND);
+        }
         let integration = app
             .fleet
             .app

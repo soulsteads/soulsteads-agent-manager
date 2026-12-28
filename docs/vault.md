@@ -49,9 +49,11 @@ Router session. Neither appears in the URL. Use **Open in new tab** from
 the link's context menu for normal manual sign-in. Locking Vault prevents
 new launches; existing Router sessions end when you sign out there.
 
-Do not expose either launch endpoint through a proxy. Remote Vault-backed
-launches need separate product-specific support. Other apps and Router
-links without this binding still open normally.
+Do not expose either launch endpoint through a proxy. When Manager is configured
+with an HTTPS proxy origin, Router links open for manual sign-in only and the
+Manager launch endpoint is unavailable. Remote Vault-backed launches need
+separate product-specific support. Other apps and Router links without this
+binding still open normally.
 
 For development, build both repositories and run `python3 -B tests/router_login.py`
 with `MANAGER_BIN`, `ROUTER_BIN`, and `ROUTER_SOURCE` set to absolute paths.
