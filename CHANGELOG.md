@@ -1,21 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-### Added
+Changes since [v0.2.0](https://github.com/soulsteads/soulsteads-agent-manager/releases/tag/v0.2.0).
 
-- Set up the first owner account in the [browser or terminal](docs/service.md#first-sign-in). Existing trusted non-browser clients can still authenticate with the private API key.
-- Use the [Software catalog](docs/managed-software.md) to find official release links and guides for twelve stable products and the Skillstore Rust preview, and inspect registrations on a selected machine.
-- [Upgrade a managed native Linux Skillstore installation](docs/operations.md#upgrade-a-managed-native-skillstore-installation) with the service stopped and both executable digests approved. The helper retains the previous executable privately and leaves the registry and service definition intact.
-- Open the [Hermes installation checklist](docs/hermes-install.md) for the selected machine, even before a profile is enrolled. In an enrolled profile, [inspect saved plugin settings and disable eligible standalone plugins](docs/operations.md#view-or-disable-a-hermes-plugin) when the owner grants access.
-- [Install the official Skillstore v0.3.0 plugin](docs/hermes-skillstore-plugin.md) into an enrolled Linux Hermes profile with an owner grant. The plugin remains disabled until enabled through Hermes.
-- See which registered agents share a service before restarting it. The [restart follow-up](docs/operations.md#service-status-and-control) reports the action, refreshed unit state and optional Messaging web observation separately.
-- Use the [Bash or Homebrew quickstart](README.md#quickstart) to install the checksum-pinned Manager release. The Bash example finishes downloading the installer before running it.
+### First use and everyday operation
 
-### Fixed
+- Create the first owner account with a private one-time enrollment code in the [browser or terminal](docs/service.md#first-sign-in). Sign in with the owner password and retain an opaque browser session across refreshes. Existing trusted non-browser clients can still use the private API key; account enrollment does not grant remote machine access.
+- Use the [Software catalog](docs/managed-software.md) to find official release links and guides for twelve stable products and the separate Skillstore Rust preview. Choose a machine, see its registered resources, and distinguish unavailable inventory from a missing installation.
+- Inspect shared service dependencies before restarting. The [restart follow-up](docs/operations.md#service-status-and-control) separates the action result, refreshed unit state and optional Messaging web finding from the basic TCP observation. Open separately authenticated native apps through their registered URLs.
+- Guide first-time setup, restricted SSH and Vault-backed machine enrollment, and private HTTPS console access. Keep enrolled host identity and permissions explicit; unavailable Vault approval never silently falls back to ordinary SSH.
 
-- Keep the selected Software machine visible as unavailable when inventory changes. The [Vault SSH connection state](docs/managed-software.md#use-the-same-controls-over-vault-ssh) explains blocked access and never falls back to ordinary SSH for a Vault-enrolled machine.
-- Report an opted-in Messaging web observation separately from the TCP port check. Show **Messaging web findings** only where a check was observed, keeping the first machine action visible on narrow screens when web checking is unconfigured.
+### Reviewed installation and settings
+
+- Review verified native package installations for supported products, including staged installations over enrolled SSH. A package receipt is not proof of configuration, launch or runtime health. Messaging activation has its own separately granted review and confirmation. See [managed software](docs/managed-software.md).
+- [Upgrade a managed native Linux Skillstore installation](docs/operations.md#upgrade-a-managed-native-skillstore-installation) with the service stopped and both executable digests approved; retain the previous executable privately without changing the registry or service definition.
+- Open the [Hermes installation checklist](docs/hermes-install.md), [inspect or disable eligible standalone plugins](docs/operations.md#view-or-disable-a-hermes-plugin), and install the [official Skillstore v0.3.0 plugin](docs/hermes-skillstore-plugin.md) into an enrolled Linux Hermes profile with an owner grant. The plugin remains disabled until enabled through Hermes. Inspect enrolled Hindsight services and private MCP inventory.
+- Review supported [non-secret product settings](docs/product-settings.md) through host-issued inspection/edit grants, with explicit revisions and review receipts. Use private local SQLite for settings snapshots or opt in to a dedicated, TLS-verified PostgreSQL connection to share approved portable fields. This is settings storage, not general shared product databases or production multiuser authentication. Host grants, credentials, paths and product data remain local; confirm conflicts and uncertain results before retrying.
+
+### Installation and recovery
+
+- Use root `install.sh` to select the official latest stable release by default, or an exact release with `--version vX.Y.Z`. `--source` explicitly verifies and builds official `main`; a saved script does not implicitly build a caller checkout. The existing default user-service setup and explicit `--cli-only` nonactivation choice remain separate. Releases retain the full checksum and ABI verification, and staged executables must report the selected identity before publication. `build.sh` supports an incremental source build and explicit non-overwriting install directory.
+- New user installations use `~/.soulsteads/manager` and `~/.soulsteads/bin`. Existing service paths and state are preserved: in-place updates to the v0.2.0 service continue at their existing paths, not an automatic migration. See [upgrade and recovery](docs/service.md#existing-or-incomplete-installation).
+- On supported builds, use the native `app` and `service` commands for the local console. The launcher retains its private session across supported relaunches. Account/session behavior, platform prerequisites and service mode remain distinct.
+- Preserve the selected Software machine and unsaved settings edits during refreshes. Report verified configuration and readiness separately from observations. Recover reviewed SSH install receipts when replies are lost; accept uppercase or lowercase valid backup digests without changing integrity checks. Correct empty XDG service-path handling.
+
+### Qualification and boundaries
+
+- Current-source Linux tests exercise real packaged Manager installation in an existing ordinary-user systemd session, first-owner enrollment, restart/revocation and a controlled reviewed-task journey with the exact three catalog package receipts. The child products remain independently configured and started by their owner; this is not automatic installation-to-ready orchestration.
+- The release package workflow builds all four native architecture archives and both Linux Debian packages from the reviewed source, verifies dependency notices/checksums and measures the Linux ABI minimum. Native macOS and full per-release package qualification must complete before publication.
+- Synthetic team-identity and control-plane fixtures remain opt-in/test-only. No production multiuser rollout or automatic credential, host or service authority expansion is implied. Existing catalog product versions remain deliberately pinned; a new Manager release does not automatically upgrade them.
 
 ## 0.2.0
 
