@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 まだサービスを起動したくない場合は、**CLI のみをインストール**してください。Bash は Homebrew と同じ公開済み Manager リリースをダウンロードします。チェックアウトやコンパイラーは不要です：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
 必要に応じて、表示された PATH の設定に従ってください。Homebrew でもインストールできます：

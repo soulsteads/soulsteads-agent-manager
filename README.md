@@ -78,7 +78,7 @@ For a local console in a container or without a desktop or systemd user session,
 **Install the CLI only** with the same published Manager release as Homebrew, without a checkout or compiler.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
 Follow the printed PATH instructions if needed. Or install with Homebrew:

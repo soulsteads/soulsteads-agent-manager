@@ -86,7 +86,7 @@ Lihat [masuk pertama dan akses jarak jauh](docs/service.md#first-sign-in) untuk 
 **Instal CLI saja** jika Anda belum ingin memulai layanan. Bash mengunduh rilis Manager yang sama dengan Homebrew, tanpa checkout repositori atau kompiler:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
 Ikuti petunjuk PATH yang ditampilkan jika diperlukan. Atau, instal dengan Homebrew:

@@ -504,21 +504,22 @@ def test_no_login_session():
 
 def test_documented_download():
     public_url = 'https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh'
-    cli_url = public_url.replace('/main/install.sh', '/main/scripts/install-release.sh')
     snippets = []
-    for doc, url in (('README.md', public_url), ('docs/service.md', public_url), ('README.md', cli_url)):
-        blocks = [part.split('\n```', 1)[0] for part in (ROOT / doc).read_text().split('```bash\n')[1:]]
-        matches = [block for block in blocks if url in block]
-        assert len(matches) == 1, (doc, url)
-        snippets.append((url, matches[0]))
+    for doc, cli_only in (('README.md', False), ('docs/service.md', False), ('README.md', True), ('docs/service.md', True)):
+        command = f'curl -fsSL {public_url} | bash'
+        if cli_only:
+            command += ' -s -- --cli-only'
+        text = (ROOT / doc).read_text()
+        assert text.splitlines().count(command) == 1, (doc, command)
+        snippets.append((cli_only, command))
 
-    scripts = {
-        public_url: (ROOT / 'install.sh').read_bytes(),
-        cli_url: (ROOT / 'scripts/install-release.sh').read_bytes(),
-    }
-    for url, snippet in snippets:
-        assert snippet == f'curl -fsSL {url} | bash', snippet
-        assert scripts[url].endswith(b'\n}\n')
+    for locale in ('de', 'es', 'fr', 'id', 'ja', 'pt-BR', 'ru', 'zh-CN'):
+        text = (ROOT / f'README.{locale}.md').read_text().splitlines()
+        assert text.count(f'curl -fsSL {public_url} | bash') == 1, locale
+        assert text.count(f'curl -fsSL {public_url} | bash -s -- --cli-only') == 1, locale
+    assert not (ROOT / 'scripts/install-release.sh').exists()
+    source = (ROOT / 'install.sh').read_bytes()
+    assert source.endswith(b'\n}\n')
 
     class InstallerDownload(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -528,7 +529,6 @@ def test_documented_download():
                 self.end_headers()
                 return
             kind, route = self.path.strip('/').split('/')
-            source = scripts[cli_url if kind == 'cli' else public_url]
             payload = source[:-2] if route == 'interrupted' else source
             self.send_response(200)
             self.send_header('Content-Length', str(len(source)))
@@ -552,28 +552,28 @@ def test_documented_download():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        def invoke(route, url, snippet, dry_run=False):
-            kind = 'cli' if url == cli_url else 'manager'
+        def invoke(route, cli_only, snippet, dry_run=False):
+            kind = 'cli' if cli_only else 'manager'
             local_url = f'http://127.0.0.1:{server.server_port}/{kind}/{route}'
-            command = snippet.replace(url, local_url)
+            command = snippet.replace(public_url, local_url)
             if dry_run:
-                command += ' -s -- --dry-run'
+                command += ' --dry-run'
             return subprocess.run(['/bin/bash', '-c', command], env=env,
                                   cwd=home, capture_output=True, timeout=45)
 
         try:
-            for url, snippet in snippets:
-                result = invoke('empty-failure', url, snippet)
+            for cli_only, snippet in snippets:
+                result = invoke('empty-failure', cli_only, snippet)
                 # A plain Bash pipeline reports the final command's exit code;
                 # prove the actual curl failure and no installer side effects.
                 assert b'404' in result.stderr, result.stderr
                 assert set(home.rglob('*')) == before, 'Empty download left files'
-                result = invoke('interrupted', url, snippet)
+                result = invoke('interrupted', cli_only, snippet)
                 assert result.returncode != 0, result.stderr
                 assert b'syntax error' in result.stderr, result.stderr
                 assert set(home.rglob('*')) == before, 'Interrupted download created files'
-                result = invoke('complete', url, snippet, dry_run=url == cli_url)
-                if url == cli_url:
+                result = invoke('complete', cli_only, snippet, dry_run=cli_only)
+                if cli_only:
                     assert result.returncode == 0 and b'v0.2.0' in result.stdout, result.stderr
                     assert b'SHA-256:' in result.stdout, result.stdout
                 else:
@@ -595,23 +595,55 @@ def test_cli_release():
         scratch.mkdir(mode=0o700)
         env = dict(os.environ, HOME=str(home), TMPDIR=str(scratch))
         env.pop('SOULSTEADS_BIN_DIR', None)
-        script = ROOT / 'scripts/install-release.sh'
+        script = ROOT / 'install.sh'
         binary = home / '.soulsteads/bin' / NAME
-        preview = subprocess.run(['/bin/bash', script, '--dry-run'], env=env,
+        preview = subprocess.run(['/bin/bash', script, '--cli-only', '--dry-run'], env=env,
                                  capture_output=True, text=True, timeout=15)
         assert preview.returncode == 0 and str(binary) in preview.stdout, preview.stderr
         assert not binary.exists()
         override = dict(env, SOULSTEADS_BIN_DIR=str(home / 'different-bin'))
-        result = subprocess.run(['/bin/bash', script, '--dry-run'], env=override,
+        result = subprocess.run(['/bin/bash', script, '--cli-only', '--dry-run'], env=override,
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode == 0 and str(home / 'different-bin' / NAME) in result.stdout
-        result = subprocess.run(['/bin/bash'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=210)
+        result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=210)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
         assert binary.parent.stat().st_mode & 0o777 == 0o700
         assert not (home / '.soulsteads/manager').exists()
         assert not (home / '.local/bin' / NAME).exists()
+        assert not (home / '.config').exists() and not (home / 'Library').exists()
+        assert not list(scratch.iterdir())
         print('PASS: verified CLI-only release at shared user bin; override preview is write-free')
+
+
+def test_cli_platform_and_option_scope():
+    # These are platform-selection fixtures, not native macOS execution.
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        env = install_environment(home, host_platform.system())
+        env.pop('SOULSTEADS_BIN_DIR', None)
+        source = (ROOT / 'install.sh').read_bytes()
+        cases = (
+            ('Linux', 'x86_64', 'linux-x86_64', 'ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511'),
+            ('Linux', 'aarch64', 'linux-aarch64', '52b5c415b0681326f94d2474ae7510d6c6db7727a0e8ad0b68e8d1b47de960f8'),
+            ('Darwin', 'arm64', 'macos-arm64', 'd1d8066027a811296483696d458a0c98e1b42fdd6aea14ab670b647f0307bce3'),
+            ('Darwin', 'x86_64', 'macos-x86_64', 'c5e6e61624dcd4f1ba2a1e711589e8701d6014ec689e936d7a6ee12a1e1a28d6'),
+        )
+        before = set(home.rglob('*'))
+        for kernel, arch, platform, digest in cases:
+            (home / 'uname').write_text(f'#!/bin/sh\ncase "$1" in -m) echo {arch};; *) echo {kernel};; esac\n')
+            result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only', '--dry-run'], input=source,
+                                    env=env, cwd=home, capture_output=True, timeout=15)
+            assert result.returncode == 0, result.stderr
+            assert f'{NAME}-v0.2.0-{platform}.tar.gz'.encode() in result.stdout and digest.encode() in result.stdout
+            assert set(home.rglob('*')) == before
+        for args in (['--cli-only', '--prepare'], ['--prepare', '--cli-only'],
+                     ['--cli-only', '--binary', str(BINARY)], ['--cli-only', '--cli-only']):
+            result = subprocess.run(['/bin/bash', '-s', '--', *args], input=source,
+                                    env=env, cwd=home, capture_output=True, timeout=15)
+            assert result.returncode != 0 and b'Unknown argument' in result.stderr
+            assert set(home.rglob('*')) == before
+        print('PASS: CLI-only uses four pinned target archives and rejects service/mixed options before writes')
 
 
 def test_streamed_release():
@@ -862,6 +894,7 @@ if __name__ == '__main__':
         test_shared_bin_conflict()
         test_documented_download()
         test_cli_release()
+        test_cli_platform_and_option_scope()
         test_streamed_release()
         test_downloaded_prepared_release()
         sys.exit()

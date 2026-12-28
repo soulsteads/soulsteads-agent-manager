@@ -86,7 +86,7 @@ Consulta [primer inicio de sesión y acceso remoto](docs/service.md#first-sign-i
 **Instala solo la CLI** si aún no quieres iniciar un servicio. Bash descarga la misma versión publicada de Manager que Homebrew, sin necesidad de clonar el repositorio ni de usar un compilador:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
 Sigue las instrucciones sobre PATH que se muestran, si es necesario. También puedes instalarlo con Homebrew:

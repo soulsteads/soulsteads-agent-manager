@@ -57,7 +57,19 @@ On macOS, run the default service installer from Terminal in your logged-in desk
 
 ### Homebrew (macOS and Linux)
 
-Prefer just the CLI? Review the [formula](../Formula/soulsteads-agent-manager.rb), then install the checksummed release:
+Prefer just the CLI? The same root installer has an explicit CLI-only mode:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
+```
+
+This uses the checksum-pinned published release, does not create Manager
+configuration or start a service, and supports Linux and macOS (x86-64 and
+ARM64). Add `--dry-run` after `--cli-only` to preview; set an absolute
+`SOULSTEADS_BIN_DIR` if you want a different user-owned destination. The
+CLI-only option must come first.
+
+Alternatively, review the [formula](../Formula/soulsteads-agent-manager.rb), then install the checksummed release:
 
 ```sh
 brew tap soulsteads/manager https://github.com/soulsteads/soulsteads-agent-manager.git

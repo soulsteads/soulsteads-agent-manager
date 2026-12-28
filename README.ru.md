@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 **Установите только CLI**, если пока не хотите запускать сервис. Bash загружает тот же опубликованный релиз Manager, что и Homebrew, без клонирования репозитория и компилятора:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
 При необходимости следуйте выведенным инструкциям по PATH. Или установите через Homebrew:
