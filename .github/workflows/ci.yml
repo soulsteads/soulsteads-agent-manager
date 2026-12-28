@@ -30,6 +30,12 @@ jobs:
           submodules: false
       - name: Verify pinned Platform submodule and source snapshots
         run: bash scripts/verify-platform.sh
+      - name: Verify pinned local build entrypoint
+        run: |
+          (cd vendor && shasum -a 256 -c soulsteads-build.sha256)
+          bash -n build.sh
+          ./build.sh --help
+          if ./build.sh --install-dir; then exit 1; fi
       - name: Cache locked Rust debug dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
