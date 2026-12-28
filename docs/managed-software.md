@@ -622,3 +622,13 @@ A native package is installed into a new, versioned directory; this does not rep
 If a confirmation loses its SSH connection or the result is unconfirmed, do not repeat it automatically. Reconnect using the enrolled, pinned host identity and open **Software → Remote installation audit**. Use **Check reviewed receipt** for the recorded attempt. A matching receipt verifies only that reviewed binary and destination; it does not verify service or application health. If the receipt cannot be verified, inspect the reviewed destination on the owner host before deciding whether to make a fresh review. The CLI offers `remote-install-audit ROOT` and `remote-install ROOT NODE PRODUCT reconcile REVISION` for the same read-only check.
 
 The optional `tests/remote-recovery.py` integration fixture uses an isolated loopback OpenSSH server and disposable keys. Set `MANAGER_BIN`, `MESSAGING_ARCHIVE`, `MESSAGING_OLD_ARCHIVE`, `WORKBOARD_ARCHIVE`, `NODE_PATH`, `CHROMIUM`, and a private `TMPDIR`; use `CHROMIUM_NO_SANDBOX=1` only if the test environment requires it. The fixture verifies official archive pins, installs into temporary versioned directories, and tests host-key refusal and interrupted confirmations without touching a user service.
+
+### Recheck the published Skillstore installer fixture
+
+On Linux x86-64 with glibc 2.39 or newer, run `bash tests/pinned-skillstore.sh`
+as a regular user. This requires Rust, curl, tar, sha256sum, jq and Bubblewrap
+with unprivileged user namespaces. The script verifies the published
+`rust-v0.2.0-beta.1` archive, then runs the ignored Manager test in a private
+filesystem and network namespace. The test independently checks the executable
+digest before exercising concurrent confirmations, receipt readback and unit
+replacement detection. These test pins do not change the owner’s install policy.

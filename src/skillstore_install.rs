@@ -1307,7 +1307,11 @@ mod tests {
         sync::{Arc, Barrier},
     };
 
-    const PIN: &str = "a78a49bb2b6e2c946dbbb927e72782def44eff815496448775325e71516d08c4";
+    // Test artifacts only. Preserve the original local fixture and also admit
+    // the standalone ELF in the published Linux AMD64 Rust preview bundle.
+    const ORIGINAL_PIN: &str = "a78a49bb2b6e2c946dbbb927e72782def44eff815496448775325e71516d08c4";
+
+    const PUBLISHED_PIN: &str = "cf6a6ad821f03e8bf6290c7c21ea326bbd0fe8268504c8320064c10e95c9f1cf";
 
     struct Fixture {
         root: tempfile::TempDir,
@@ -1862,7 +1866,13 @@ mod tests {
             env::var_os("SAM_TEST_SKILLSTORE_ARTIFACT").expect("set pinned artifact path"),
         );
         let fixture = Fixture::new(&raw);
-        assert_eq!(fixture.policy.artifact_sha256, PIN);
+        assert!(
+            matches!(
+                fixture.policy.artifact_sha256.as_str(),
+                ORIGINAL_PIN | PUBLISHED_PIN
+            ),
+            "expected the original test fixture or the pinned Linux AMD64 Rust preview"
+        );
         let ticket = Uuid::new_v4();
         let revision = fixture.preview();
         fixture.untouched();
