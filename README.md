@@ -59,7 +59,11 @@ Open an agent to see its registered resources grouped by machine. This example s
 
 Install the latest stable official release, verify its published checksums, and start a private local web console. Run this as your own user. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
 
-**Linux compatibility.** Stable v0.2.0 CLI-only installation was tested on Debian 13 and Arch Linux (x86-64). Native archives require glibc 2.39+ (e.g. Ubuntu 24.04+, Debian 13 or current Arch); older glibc and musl-based Alpine are not covered by these binaries. Use Bash, curl, tar and standard checksum tools as a normal user; no DEB or distro package manager is needed. Full Linux setup below additionally requires OpenSSL and a systemd user session; Omarchy is Arch-based, but its desktop and user-service behavior were not part of the distro CLI checks.
+**Linux compatibility**
+
+- **Tested:** Debian 13 and Arch Linux (x86-64), installing stable v0.2.0 with `--cli-only`.
+- **Requirements:** glibc 2.39 or newer, Bash, curl, tar and checksum tools. Ubuntu 24.04+ and Debian 13 meet this glibc requirement; no DEB or package manager needed. Full setup also needs OpenSSL and a systemd user session. The prebuilt archive targets glibc, not Alpine’s musl.
+- **Omarchy:** Its Arch base should work with these requirements; desktop and systemd user-service behavior have not been directly tested.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
