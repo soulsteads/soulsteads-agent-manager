@@ -67,15 +67,17 @@ Buka agen untuk melihat sumber daya terdaftar yang dikelompokkan berdasarkan mes
 <a id="quickstart"></a>
 ## Mulai cepat
 
-**Bash** menginstal rilis yang dikunci dengan checksum dan memulai konsol web privat Anda. Jalankan sebagai pengguna Anda sendiri, bukan dengan `sudo`. [Periksa penginstal](install.sh) · [Persyaratan sistem](docs/service.md#first-install)
+**Bash** menginstal rilis stabil resmi terbaru setelah memverifikasi checksum yang diterbitkan dan memulai konsol web privat Anda. Jalankan sebagai pengguna Anda sendiri, bukan dengan `sudo`. [Periksa penginstal](install.sh) · [Persyaratan sistem](docs/service.md#first-install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Untuk memilih versi rilis yang tepat atau membangun main resmi, lihat [mode instalasi](docs/service.md#choose-what-to-install).
+
 Buka alamat yang ditampilkan dengan browser pada mesin yang sama, kemudian ikuti petunjuk yang terlihat:
 
-- **Access key:** gunakan kunci privat pada jalur yang ditampilkan penginstal. Jaga kerahasiaannya. Ini adalah petunjuk yang muncul pada instalasi baru rilis yang saat ini dikunci.
+- **Access key:** gunakan kunci privat pada jalur yang ditampilkan penginstal. Jaga kerahasiaannya. Ini adalah petunjuk yang muncul pada instalasi baru rilis v0.2.0.
 - **One-time enrollment code:** di host Manager, jalankan perintah yang ditampilkan penginstal. Masukkan kode ke browser, buat akun pemilik, dan masuk menggunakan nama pengguna serta kata sandi. Simpan kata sandi di pengelola kata sandi: pengaturan ulang dan rotasi kata sandi belum tersedia untuk metode masuk ini.
 - **Private setup key:** jika instalasi lama menampilkan petunjuk ini, ikuti [panduan masuk pertama](docs/service.md#first-sign-in) untuk menyiapkan akun.
 
@@ -83,7 +85,7 @@ Lihat [masuk pertama dan akses jarak jauh](docs/service.md#first-sign-in) untuk 
 
 **Konfirmasi keberhasilan pertama:** masuk, buka **Machines**, dan cari **local** beserta sumber daya **console**. Ini memastikan konsol berjalan, bukan memastikan bahwa agen telah terdaftar atau siap.
 
-**Instal CLI saja** jika Anda belum ingin memulai layanan. Bash mengunduh rilis Manager yang sama dengan Homebrew, tanpa checkout repositori atau kompiler:
+**Instal CLI saja** jika Anda belum ingin memulai layanan. Bash mengunduh rilis stabil resmi terbaru tanpa checkout repositori atau kompiler. Homebrew dapat menetapkan versi yang berbeda:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only

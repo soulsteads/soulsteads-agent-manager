@@ -65,3 +65,30 @@ if Path("NOTICE").read_bytes().count(Path("platform/NOTICE").read_bytes()) != 1:
     raise SystemExit("root NOTICE must retain the Platform attribution exactly once")
 PYLEGAL
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
+
+
+# Separately reviewed standalone installer source fragments; runtime Gitlink
+# remains independent. Canonical Platform main 3e17c0f9440ac65643f5184431249c865fe5781a,
+# source bundle manifest SHA-256 435a446300086e3c74dff19b94cedf01ba14d19d6f3e67b17102b3a5480a1084.
+# Root script is self-contained; do not duplicate the fragment files in this repo.
+printf '%s  %s\n' '980457715d69ad006dd6812ed5a35488a72e1bf936c96d57b6300366376f4a6c' 'install.sh' | shasum -a 256 -c -
+python3 -B - <<'PYINSTALLER'
+from pathlib import Path
+import hashlib
+
+fragments = {
+    "installer-release-resolver": "397090eecea873aa552eb1f0c505f315200abd9211460a309a626cdab20faee5",
+    "source-checkout": "16c459a6d99ca6c982c7a61403f3f0560c1cb3d1be1cb4a9e78d374a55908e23",
+    "version-probe": "25514fcb07bd179250a6e68570b0383418bc8e07790178b83b2e3afc4e8bf243",
+}
+script = Path("install.sh").read_bytes()
+for marker, expected in fragments.items():
+    begin = f"# BEGIN exact Platform {marker} (3e17c0f9)\n".encode()
+    end = f"# END exact Platform {marker}\n".encode()
+    if script.count(begin) != 1 or script.count(end) != 1:
+        raise SystemExit("installer source marker missing or repeated")
+    embedded = script.split(begin, 1)[1].split(end, 1)[0]
+    if hashlib.sha256(embedded).hexdigest() != expected:
+        raise SystemExit(f"embedded installer fragment differs: {marker}")
+print("Verified the exact independently pinned standalone installer fragments.")
+PYINSTALLER

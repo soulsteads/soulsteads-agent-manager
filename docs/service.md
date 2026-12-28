@@ -29,14 +29,46 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
-The script installs a checksum-pinned release and includes its license and dependency notices in the private installation directory.
+The script selects the latest stable official GitHub release, verifies its published SHA256SUMS and executable version, and includes its license and dependency notices in the private installation directory.
 
 - **Architectures:** x86-64 and ARM64.
-- **Linux archive:** glibc 2.39 or later.
+- **Linux archive:** the minimum glibc version reported by the selected release (v0.2.0 requires 2.39+).
 - **Installer requirements:** Bash, curl and OpenSSL.
 - **Paths:** an owned, physical home path using letters, digits, `/`, `.`, `_` or `-`; trusted configuration directories; no concurrent setup or configuration changes.
 
-To review the script first, save it to a file and run `bash path/to/install.sh` after reviewing it. A copy outside a Manager checkout uses the pinned release. For a source build, clone the [public repository](https://github.com/soulsteads/soulsteads-agent-manager) over HTTPS and run `bash install.sh` from the checkout. This path requires stable Rust (1.89 or later) and a C compiler. Use `bash install.sh --release` to select the pinned release from inside the checkout.
+### Choose what to install
+
+The default always selects the latest stable published release, even when a
+reviewed saved script is run from a source checkout. To review it first, save
+the official script and run `bash path/to/install.sh`. `--release` remains
+an explicit latest-stable alias. To select an exact numeric published tag:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --version v0.2.0
+```
+
+To build the exact official main revision instead:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --source
+```
+
+Source mode clones the canonical repository in private scratch, checks the
+pinned Platform source, and uses the tracked `build.sh`. It requires Git,
+Python 3, stable Rust (1.89 or later), a C compiler and the product build
+dependencies. It does not use or modify an existing checkout. To use your
+own reviewed local checkout, run its `./build.sh --install-dir PATH` and
+pass the resulting absolute executable to the service installer with
+`--binary`.
+
+The default mode continues to start the private user service after its
+preflight. To build or install only the executable, put `--cli-only` first,
+followed by an optional `--version vX.Y.Z` or `--source`. Use
+`--cli-only --dry-run` to resolve the release or source revision without
+installing anything. `--prepare` remains the service configuration mode
+without starting a service. Release selection trusts the official publisher’s
+HTTPS release and its published checksums, not an immutable hash stored in
+this script; failed verification never falls back to a source build.
 
 ### What gets started
 
@@ -63,9 +95,9 @@ Prefer just the CLI? The same root installer has an explicit CLI-only mode:
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
 ```
 
-This uses the checksum-pinned published release, does not create Manager
+This uses the selected checksum-verified published release, does not create Manager
 configuration or start a service, and supports Linux and macOS (x86-64 and
-ARM64). Add `--dry-run` after `--cli-only` to preview; set an absolute
+ARM64). Add `--dry-run` after `--cli-only` to preview; select `--version vX.Y.Z` or `--source` explicitly; set an absolute
 `SOULSTEADS_BIN_DIR` if you want a different user-owned destination. The
 CLI-only option must come first.
 
@@ -118,7 +150,7 @@ Do not run a command from a different build to bypass its sign-in. Never put an 
 
 ### Create your first owner
 
-Use this path when the installed build supports `account-enrollment`, including when a local setup launcher expires. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use a current source checkout or select a compatible CLI with `--binary`. The pinned v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
+Use this path when the installed build supports `account-enrollment`, including when a local setup launcher expires. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use `--source` to build official main, or select a compatible explicitly built CLI with `--binary`. The v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
 
 To issue a code, use the executable and private state directory printed on the Manager host.
 

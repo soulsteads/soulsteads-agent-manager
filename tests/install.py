@@ -3,11 +3,14 @@
 Never load jobs into the caller's session; use shims for the service managers.
 """
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
+import io
 import json
 import os
 import platform as host_platform
 import plistlib
 import shlex
+import shutil
 import time
 from pathlib import Path
 
@@ -15,6 +18,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.request
@@ -309,7 +313,7 @@ def linux_preflight(home):
                PATH=f'{home}:/usr/bin:/bin:/usr/sbin:/sbin', FRAGMENT_PATH_STATUS='0')
     env.pop('CDPATH', None)
     for command, script in {
-        'uname': 'printf "Linux\\n"',
+        'uname': 'case "$1" in -m) echo x86_64;; *) echo Linux;; esac',
         'systemctl': '''case "$*" in
             '--user show -p LoadState --value soulsteads-agent-manager.service')
                 printf 'not-found\\n' ;;
@@ -371,6 +375,9 @@ def test_linux_unit_path():
         unit_dir = f'{config}/systemd/user'
         default_dir = f'{home}/.config/systemd/user'
         env['XDG_CONFIG_HOME'] = str(config)
+        curl = home / 'curl'
+        curl.write_text('#!/bin/sh\nfor last do :; done\nprintf "%s\\n" "$last" > "$HOME/release-curl"\nexit 22\n')
+        curl.chmod(0o700)
         before = set(home.rglob('*'))
         for result_text, binary_args in (
             (f'{default_dir} /usr/lib/systemd/user\n', ['--binary', BINARY]),
@@ -396,9 +403,10 @@ def test_linux_unit_path():
             env['UNIT_PATH_REPLY'] = result_text
             result = subprocess.run(['/bin/bash', ROOT / 'install.sh', '--port', port],
                                     env=env, cwd=home, capture_output=True, text=True, timeout=30)
-            assert result.returncode == 42, result.stderr
-            assert (home / 'cargo-cwd').read_text().strip() == str(ROOT)
-            (home / 'cargo-cwd').unlink()
+            assert result.returncode != 0 and 'official published GitHub release' in result.stderr, result.stderr
+            assert (home / 'release-curl').read_text().strip() == 'https://github.com/soulsteads/soulsteads-agent-manager/releases/latest'
+            (home / 'release-curl').unlink()
+            assert not (home / 'cargo-cwd').exists()
             assert set(home.rglob('*')) == before
         print('PASS: Linux UnitPath admits exact configured directories and refuses before writes')
 
@@ -459,7 +467,7 @@ def test_linux_drop_ins_block_activation():
             print(f'PASS: Linux refuses activation with {case}')
 
 
-def test_relative_checkout_ignores_cdpath():
+def test_saved_script_does_not_build_caller_checkout():
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         env, port = linux_preflight(home)
@@ -472,13 +480,18 @@ def test_relative_checkout_ignores_cdpath():
             for file in ('install.sh', 'Cargo.toml', 'Cargo.lock'):
                 (directory / file).write_bytes((ROOT / file).read_bytes())
         env['CDPATH'] = str(shadow.parent)
+        (home / 'uname').write_text('#!/bin/sh\ncase "$1" in -m) echo x86_64;; *) echo Linux;; esac\n')
+        curl = home / 'curl'
+        curl.write_text('#!/bin/sh\nfor last do :; done\nprintf "%s\\n" "$last" > "$HOME/release-curl"\nexit 22\n')
+        curl.chmod(0o700)
         before = set(home.rglob('*'))
         result = subprocess.run(['/bin/bash', f'{NAME}/install.sh', '--port', port],
                                 env=env, cwd=checkout.parent, capture_output=True, text=True, timeout=30)
-        assert result.returncode == 42, (result.returncode, result.stdout, result.stderr)
-        assert (home / 'cargo-cwd').read_text().strip() == str(checkout)
-        assert set(home.rglob('*')) == before | {home / 'cargo-cwd'}
-        print('PASS: relative checkout reaches Cargo in the intended source with CDPATH set')
+        assert result.returncode != 0 and 'official published GitHub release' in result.stderr, result.stderr
+        assert (home / 'release-curl').read_text().strip() == 'https://github.com/soulsteads/soulsteads-agent-manager/releases/latest'
+        assert not (home / 'cargo-cwd').exists()
+        assert set(home.rglob('*')) == before | {home / 'release-curl'}
+        print('PASS: a saved script in either checkout resolves official stable, not implicit local Cargo')
 
 
 def test_no_login_session():
@@ -500,6 +513,52 @@ def test_no_login_session():
             assert service_guide in result.stderr, result.stderr
             assert set(home.rglob('*')) == before
         print(f'PASS: {platform} installer gives no-session recovery guidance before writes')
+
+
+RELEASE_SUMS = """97c531192fff9c153a4abfd0d494e3daf62c0f29257bff0349b8dc54f80a721f  GLIBC-MINIMUM
+52b5c415b0681326f94d2474ae7510d6c6db7727a0e8ad0b68e8d1b47de960f8  soulsteads-agent-manager-v0.2.0-linux-aarch64.tar.gz
+ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511  soulsteads-agent-manager-v0.2.0-linux-x86_64.tar.gz
+d1d8066027a811296483696d458a0c98e1b42fdd6aea14ab670b647f0307bce3  soulsteads-agent-manager-v0.2.0-macos-arm64.tar.gz
+c5e6e61624dcd4f1ba2a1e711589e8701d6014ec689e936d7a6ee12a1e1a28d6  soulsteads-agent-manager-v0.2.0-macos-x86_64.tar.gz
+aae37e8fc2f3717f7b7b19404d7802be78a68ab9300beddd7eb7d211dd485c67  soulsteads-agent-manager_0.2.0_amd64.deb
+cbba1a6d8fe5d639882e2cb04eddf26072b067778399db2633a97727f779c47b  soulsteads-agent-manager_0.2.0_arm64.deb
+"""
+RELEASE_GLIBC = 'linux-x86_64 2.39\nlinux-aarch64 2.39\n'
+
+
+def fixture_release_metadata(home, *, archive=None, sums=RELEASE_SUMS, glibc=RELEASE_GLIBC):
+    curl = home / 'curl'
+    real_curl = shutil.which('curl')
+    curl.write_text(f'#!{sys.executable}\n' + f"""
+import os, pathlib, shutil, sys
+args=sys.argv[1:]
+base='https://github.com/soulsteads/soulsteads-agent-manager'
+urls=[arg for arg in args if arg.startswith(('http://', 'https://'))]
+assert len(urls)==1
+url=urls[0]
+if url.startswith('http://127.0.0.1:'):
+    os.execv({real_curl!r}, [{real_curl!r}, *args])
+out=pathlib.Path(args[args.index('--output')+1])
+if url in (base+'/releases/latest', base+'/releases/tag/v0.2.0'):
+    assert '--head' in args
+    print('200\\t'+base+'/releases/tag/v0.2.0')
+elif url==base+'/releases/download/v0.2.0/SHA256SUMS':
+    out.write_text({sums!r})
+    print('200\\thttps://release-assets.githubusercontent.com/fixture')
+elif url==base+'/releases/download/v0.2.0/GLIBC-MINIMUM':
+    out.write_text({glibc!r})
+    print('200\\thttps://release-assets.githubusercontent.com/fixture')
+elif url.startswith(base+'/releases/download/v0.2.0/') and url.endswith('.tar.gz'):
+    if {str(archive) if archive is not None else None!r} is None:
+        out.write_bytes(b'not-the-release')
+    else:
+        shutil.copyfile({str(archive) if archive is not None else None!r},out)
+    print('200\\thttps://release-assets.githubusercontent.com/fixture')
+else:
+    sys.exit(91)
+""")
+    curl.chmod(0o700)
+    return curl
 
 
 def test_documented_download():
@@ -538,12 +597,13 @@ def test_documented_download():
         def log_message(self, *_args):
             pass
 
-    with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1', 0), InstallerDownload) as server:
+    with tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp, HTTPServer(('127.0.0.1', 0), InstallerDownload) as server:
         home = Path(tmp).resolve()
         downloads = home / 'downloads'
         downloads.mkdir()
         env = install_environment(home, host_platform.system())
         env.update(TMPDIR=str(downloads), NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+        fixture_release_metadata(home)
         # On the default service path, a controlled missing login session
         # proves the authentic complete payload executes without starting a job.
         for manager in ('systemctl', 'launchctl'):
@@ -598,14 +658,14 @@ def test_cli_release():
         script = ROOT / 'install.sh'
         binary = home / '.soulsteads/bin' / NAME
         preview = subprocess.run(['/bin/bash', script, '--cli-only', '--dry-run'], env=env,
-                                 capture_output=True, text=True, timeout=15)
+                                 capture_output=True, text=True, timeout=90)
         assert preview.returncode == 0 and str(binary) in preview.stdout, preview.stderr
         assert not binary.exists()
         override = dict(env, SOULSTEADS_BIN_DIR=str(home / 'different-bin'))
-        result = subprocess.run(['/bin/bash', script, '--cli-only', '--dry-run'], env=override,
-                                capture_output=True, text=True, timeout=15)
+        result = subprocess.run(['/bin/bash', script, '--cli-only', '--version', 'v0.2.0', '--dry-run'], env=override,
+                                capture_output=True, text=True, timeout=90)
         assert result.returncode == 0 and str(home / 'different-bin' / NAME) in result.stdout
-        result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=210)
+        result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only', '--version', 'v0.2.0'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=400)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
         assert binary.parent.stat().st_mode & 0o777 == 0o700
@@ -618,10 +678,13 @@ def test_cli_release():
 
 def test_cli_platform_and_option_scope():
     # These are platform-selection fixtures, not native macOS execution.
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp:
         home = Path(tmp).resolve()
         env = install_environment(home, host_platform.system())
         env.pop('SOULSTEADS_BIN_DIR', None)
+        scratch = home / 'scratch'; scratch.mkdir(mode=0o700)
+        env['TMPDIR'] = str(scratch)
+        fixture_release_metadata(home)
         source = (ROOT / 'install.sh').read_bytes()
         cases = (
             ('Linux', 'x86_64', 'linux-x86_64', 'ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511'),
@@ -638,12 +701,78 @@ def test_cli_platform_and_option_scope():
             assert f'{NAME}-v0.2.0-{platform}.tar.gz'.encode() in result.stdout and digest.encode() in result.stdout
             assert set(home.rglob('*')) == before
         for args in (['--cli-only', '--prepare'], ['--prepare', '--cli-only'],
-                     ['--cli-only', '--binary', str(BINARY)], ['--cli-only', '--cli-only']):
+                     ['--cli-only', '--binary', str(BINARY)], ['--cli-only', '--cli-only'],
+                     ['--cli-only', '--source', '--version', 'v0.2.0'],
+                     ['--version', 'v0.2.0', '--source'], ['--release', '--source']):
             result = subprocess.run(['/bin/bash', '-s', '--', *args], input=source,
                                     env=env, cwd=home, capture_output=True, timeout=15)
-            assert result.returncode != 0 and b'Unknown argument' in result.stderr
+            assert result.returncode != 0
             assert set(home.rglob('*')) == before
-        print('PASS: CLI-only uses four pinned target archives and rejects service/mixed options before writes')
+        (home / 'uname').write_text('#!/bin/sh\ncase "$1" in -m) echo unsupported;; *) echo Linux;; esac\n')
+        for args in (['--cli-only', '--dry-run'], ['--cli-only', '--source', '--dry-run']):
+            result = subprocess.run(['/bin/bash', '-s', '--', *args], input=source,
+                                    env=env, cwd=home, capture_output=True, timeout=15)
+            assert result.returncode != 0 and b'No release archive for this architecture' in result.stderr
+            assert set(home.rglob('*')) == before
+        print('PASS: CLI-only uses four selected target archives and rejects mixed options/unsupported source and release hosts before writes')
+
+
+def test_dynamic_manager_release_refusals():
+    # The canonical resolver tests general manifest validation. These cases
+    # exercise Manager’s additional measured ABI and required legal bundle.
+    with tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp:
+        home = Path(tmp).resolve()
+        env = install_environment(home, 'Linux')
+        (home / 'uname').write_text('#!/bin/sh\ncase "$1" in -m) echo x86_64;; *) echo Linux;; esac\n')
+        (home / 'getconf').write_text('#!/bin/sh\necho glibc 2.99\n')
+        (home / 'getconf').chmod(0o700)
+        scratch = home / 'scratch'
+        scratch.mkdir(mode=0o700)
+        env['TMPDIR'] = str(scratch)
+        env.pop('SOULSTEADS_BIN_DIR', None)
+        source = (ROOT / 'install.sh').read_bytes()
+        def invoke(*args):
+            return subprocess.run(['/bin/bash', '-s', '--', *args], input=source,
+                                  env=env, cwd=home, capture_output=True, timeout=30)
+        expected = RELEASE_GLIBC.encode()
+        expected_hash = hashlib.sha256(expected).hexdigest()
+        for malformed in ('linux-x86_64 2.39\n', 'linux-x86_64 2.39\nlinux-x86_64 2.39\n',
+                          'linux-x86_64 2.39\nlinux-aarch64 invalid\n',
+                          'linux-x86_64 2.39\nlinux-aarch64 2.39'):
+            sums = RELEASE_SUMS.replace(expected_hash, hashlib.sha256(malformed.encode()).hexdigest())
+            fixture_release_metadata(home, sums=sums, glibc=malformed)
+            before = set(home.rglob('*'))
+            result = invoke('--cli-only', '--version', 'v0.2.0', '--dry-run')
+            assert result.returncode != 0, result.stderr
+            assert set(home.rglob('*')) == before
+        fixture_release_metadata(home, glibc=RELEASE_GLIBC.replace('2.39', '2.40'))
+        before = set(home.rglob('*'))
+        result = invoke('--cli-only', '--version', 'v0.2.0', '--dry-run')
+        assert result.returncode != 0 and b'ABI metadata checksum did not match' in result.stderr
+        assert set(home.rglob('*')) == before
+        # Harmless, correctly hashed archive lacks the required dependency
+        # notice index. It must not create private service state or publish.
+        archive = home / 'synthetic-archive.tar.gz'
+        prefix = f'{NAME}-v0.2.0-linux-x86_64'
+        with tarfile.open(archive, 'w:gz') as tar:
+            for member, content in ((f'{prefix}/bin/{NAME}', b'#!/bin/sh\nprintf "soulsteads-agent-manager 0.2.0\\n"\n'),
+                                    (f'{prefix}/LICENSE', b'fixture license'), (f'{prefix}/NOTICE', b'fixture notice')):
+                info = tarfile.TarInfo(member)
+                info.size = len(content)
+                info.mode = 0o755
+                tar.addfile(info, io.BytesIO(content))
+        old_hash = 'ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511'
+        sums = RELEASE_SUMS.replace(old_hash, hashlib.sha256(archive.read_bytes()).hexdigest())
+        fixture_release_metadata(home, archive=archive, sums=sums)
+        before = set(home.rglob('*'))
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
+        result = invoke('--prepare', '--version', 'v0.2.0', '--port', str(port))
+        assert result.returncode != 0 and b'Unexpected Manager release bundle layout' in result.stderr, result.stderr
+        assert set(home.rglob('*')) == before
+        assert not (home / '.soulsteads').exists()
+        assert not list(scratch.iterdir())
+        print('PASS: checksum-valid malformed ABI/missing service notices and incorrect ABI digest refuse before installation')
 
 
 def test_streamed_release():
@@ -659,14 +788,12 @@ def test_streamed_release():
             port = sock.getsockname()[1]
 
         def stream(script):
-            return subprocess.run(['/bin/bash', '-s', '--', '--port', str(port)], input=script,
-                                  env=env, cwd=ROOT, capture_output=True, timeout=210)
+            return subprocess.run(['/bin/bash', '-s', '--', '--version', 'v0.2.0', '--port', str(port)], input=script,
+                                  env=env, cwd=ROOT, capture_output=True, timeout=400)
 
         incomplete = stream(source[:-2])
         assert incomplete.returncode != 0 and not state.exists(), incomplete.stderr
-        curl = home / 'curl'
-        curl.write_text('#!/bin/sh\nfor arg do :; done\nprintf not-the-release > "$arg"\n')
-        curl.chmod(0o700)
+        curl = fixture_release_metadata(home)
         result = stream(source)
         assert result.returncode != 0 and b'checksum did not match' in result.stderr, result.stderr
         assert not state.exists() and not (home / 'pid').exists()
@@ -755,16 +882,18 @@ def test_downloaded_prepared_release():
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        args = ['/bin/bash', installer, '--prepare', '--port', str(port)]
+        args = ['/bin/bash', installer, '--prepare', '--version', 'v0.2.0', '--port', str(port)]
         if platform == 'Linux':
             getconf = home / 'getconf'
             getconf.write_text('#!/bin/sh\nprintf "glibc 2.38\\n"\n')
             getconf.chmod(0o700)
+            curl = fixture_release_metadata(home)
             result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
             assert result.returncode != 0 and 'requires glibc 2.39' in result.stderr, result
+            curl.unlink()
             assert not binary.exists() and not state.exists()
             getconf.unlink()
-        result = subprocess.run(args, env=env, cwd=home, capture_output=True, text=True, timeout=210)
+        result = subprocess.run(args, env=env, cwd=home, capture_output=True, text=True, timeout=400)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
         assert not (home / 'service-manager-called').exists()
@@ -895,6 +1024,7 @@ if __name__ == '__main__':
         test_documented_download()
         test_cli_release()
         test_cli_platform_and_option_scope()
+        test_dynamic_manager_release_refusals()
         test_streamed_release()
         test_downloaded_prepared_release()
         sys.exit()
@@ -906,7 +1036,7 @@ if __name__ == '__main__':
     test_empty_config_home()
     test_linux_failed_fragment_path_blocks_activation()
     test_linux_drop_ins_block_activation()
-    test_relative_checkout_ignores_cdpath()
+    test_saved_script_does_not_build_caller_checkout()
     for os_name in ('Linux', 'Darwin'):
         test_install(os_name)
         test_upgraded_service(os_name)

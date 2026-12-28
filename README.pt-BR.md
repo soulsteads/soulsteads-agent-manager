@@ -67,15 +67,17 @@ Abra um agente para ver seus recursos cadastrados agrupados por máquina. O exem
 <a id="quickstart"></a>
 ## Início rápido
 
-**Bash** instala a versão fixada por soma de verificação e inicia seu console web privado. Execute com seu próprio usuário, sem `sudo`. [Inspecione o instalador](install.sh) · [Requisitos do sistema](docs/service.md#first-install)
+**Bash** instala a versão estável oficial mais recente após verificar as somas publicadas e inicia seu console web privado. Execute com seu próprio usuário, sem `sudo`. [Inspecione o instalador](install.sh) · [Requisitos do sistema](docs/service.md#first-install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Para escolher uma versão publicada específica ou compilar a main oficial, consulte [os modos de instalação](docs/service.md#choose-what-to-install).
+
 Abra o endereço exibido em um navegador na mesma máquina e siga a instrução que aparecer:
 
-- **Access key:** use a chave privada no caminho informado pelo instalador. Mantenha-a em sigilo. Essa é a instrução exibida em uma instalação nova da versão atualmente fixada.
+- **Access key:** use a chave privada no caminho informado pelo instalador. Mantenha-a em sigilo. Essa é a instrução exibida em uma instalação nova da versão v0.2.0.
 - **One-time enrollment code:** no host do Manager, execute o comando informado pelo instalador. No navegador, digite o código, crie sua conta de proprietário e entre com usuário e senha. Guarde a senha em um gerenciador de senhas: ainda não há redefinição ou rotação de senha para esse login.
 - **Private setup key:** se uma instalação mais antiga exibir essa instrução, siga o [guia de primeiro login](docs/service.md#first-sign-in) para configurar a conta.
 
@@ -83,7 +85,7 @@ Consulte [primeiro login e acesso remoto](docs/service.md#first-sign-in) para sa
 
 **Primeira confirmação de sucesso:** entre, abra **Machines** e procure **local** com seu recurso **console**. Isso confirma que o console está em execução, não que algum agente esteja cadastrado ou pronto.
 
-**Instale somente a CLI** se ainda não quiser iniciar um serviço. Bash baixa a mesma versão publicada do Manager que o Homebrew, sem checkout do repositório nem compilador:
+**Instale somente a CLI** se ainda não quiser iniciar um serviço. Bash baixa a versão estável oficial mais recente, sem checkout do repositório nem compilador. O Homebrew pode fixar outra versão:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only

@@ -57,15 +57,17 @@ Open an agent to see its registered resources grouped by machine. This example s
 <a id="start-the-web-console"></a>
 ## Quickstart
 
-Install the checksum-pinned release and start a private local web console. Run this as your own user. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
+Install the latest stable official release, verify its published checksums, and start a private local web console. Run this as your own user. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+To select an exact released version or build official main, see [installation modes](docs/service.md#choose-what-to-install).
+
 Open the printed address in a browser on the same machine and follow the prompt you see:
 
-- **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of the currently pinned release.
+- **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of release v0.2.0.
 - **One-time enrollment code:** On the Manager host, run the command printed by the installer. In the browser, enter the code, create your owner login, and sign in with your username and password. Save the password in a password manager: password reset and rotation are not yet provided for this login.
 - **Private setup key:** If an older installation shows this prompt, follow the [first sign-in guide](docs/service.md#first-sign-in) to set up your account.
 
@@ -75,7 +77,7 @@ See [first sign-in and remote access](docs/service.md#first-sign-in) for more de
 
 For a local console in a container or without a desktop or systemd user session, [prepare Manager and start it in the foreground](docs/service.md#if-the-service-installer-cannot-start).
 
-**Install the CLI only** with the same published Manager release as Homebrew, without a checkout or compiler.
+**Install the CLI only** without a checkout or compiler. The latest stable official release may differ from the version pinned by Homebrew.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only

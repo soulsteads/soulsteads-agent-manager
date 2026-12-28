@@ -1,21 +1,344 @@
 #!/usr/bin/env bash
 # First installation only. Keep the call at EOF so incomplete downloads cannot start setup.
+# BEGIN exact Platform installer-release-resolver (3e17c0f9)
+# SPDX-License-Identifier: Apache-2.0
+# The published release is the authority for dynamic installs. No user-supplied
+# host, metadata endpoint, shell interpolation, arbitrary asset, or fallback.
+resolve_tag() {
+  local endpoint response effective code
+  if [[ -n $version ]]; then
+    endpoint="$base/releases/tag/$version"
+  else
+    endpoint="$base/releases/latest"
+  fi
+  response=$(curl -q --fail --silent --show-error --head --location --max-redirs 5 \
+    --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 30 \
+    --output /dev/null --write-out '%{http_code}\t%{url_effective}' "$endpoint") \
+    || die 'Could not resolve the official published GitHub release.'
+  IFS=$'\t' read -r code effective <<< "$response"
+  [[ $code == 200 && $effective == "$base/releases/tag/"* ]] || die 'Unexpected published release location.'
+  tag=${effective#"$base/releases/tag/"}
+  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#tag} -le 40 \
+    && $response == "$code"$'\t'"$base/releases/tag/$tag" ]] || die 'Expected a concrete numeric release tag.'
+  [[ -z $version || $version == "$tag" ]] || die 'Published tag differs from the requested version.'
+}
+
+fetch() {
+  local output=$1 limit=$2 duration=$3 url=$4 response code effective host
+  response=$(curl -q --fail --silent --show-error --location --max-redirs 5 \
+    --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time "$duration" \
+    --max-filesize "$limit" --output "$output" --write-out '%{http_code}\t%{url_effective}' "$url") \
+    || die 'GitHub download failed; no artifact was installed.'
+  IFS=$'\t' read -r code effective <<< "$response"
+  [[ $code == 200 && $effective == https://* ]] || die 'GitHub did not return a successful download.'
+  host=${effective#https://}
+  host=${host%%/*}
+  case "$host" in
+    github.com|release-assets.githubusercontent.com|objects.githubusercontent.com) ;;
+    *) die 'Unexpected GitHub release attachment location.';;
+  esac
+  [[ $(wc -c < "$output" | tr -d ' ') -le $limit ]] || die 'Release download exceeds the approved size.'
+}
+
+verify_checksum_manifest() {
+  local manifest=$1 row name sum count=0 seen=$'\n'
+  local pattern='^([a-f0-9]{64})  ([A-Za-z0-9_+.-]+)$'
+  digest=
+  # Product adapter supplies exact full payload names (never globs or guesses).
+  # Reject malformed lines, duplicates, unknown names, omitted payloads,
+  # incomplete final lines and a missing selected digest.
+  while true; do
+    row=
+    if ! IFS= read -r row; then
+      [[ -z $row ]] || die 'Incomplete SHA256SUMS line.'
+      break
+    fi
+    [[ $row =~ $pattern ]] || die 'Malformed SHA256SUMS line.'
+    sum=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
+    [[ $expected_names == *$'\n'"$name"$'\n'* ]] || die 'Unexpected SHA256SUMS payload.'
+    [[ $seen != *$'\n'"$name"$'\n'* ]] || die 'Duplicate SHA256SUMS payload.'
+    seen="$seen$name"$'\n'
+    count=$((count+1))
+    if [[ $name == "$asset" ]]; then digest=$sum; fi
+  done < "$manifest"
+  [[ $count == "$expected_count" && -n $digest ]] || die 'SHA256SUMS is missing the required release payloads.'
+}
+# END exact Platform installer-release-resolver
+
+# BEGIN exact Platform version-probe (3e17c0f9)
+# SPDX-License-Identifier: Apache-2.0
+# Private staged executable probe. identity is a fixed reviewed adapter
+# literal. No publication or product initialization; caller owns diagnostics.
+probe_version() {
+  local executable=$1 expected=${2-} identity=${3:-$executables} reported probe_dir
+  version_probe_error=
+  verified_version=
+  probe_dir=$(mktemp -d "$work/version-home.XXXXXXXX") || {
+    version_probe_error='Could not prepare the private version check.'
+    return 1
+  }
+  # A checksum proves bytes, not compatibility. Run only --version with an
+  # isolated HOME and no inherited configuration, credentials or product env.
+  chmod 700 "$executable" || {
+    version_probe_error='Could not prepare the staged executable.'
+    return 1
+  }
+  reported=$(cd "$probe_dir" && env -i PATH="$PATH" HOME="$probe_dir" TMPDIR="$work" \
+    XDG_CONFIG_HOME="$probe_dir/.config" XDG_DATA_HOME="$probe_dir/.local/share" \
+    "$executable" --version 2>/dev/null) || {
+    version_probe_error='The verified executable cannot run on this system.'
+    return 1
+  }
+  if [[ -n $expected ]]; then
+    [[ $reported == "$identity $expected" ]] || {
+      version_probe_error='Executable version differs from the selected release.'
+      return 1
+    }
+  else
+    [[ $reported == "$identity "* && ${#reported} -le 128 && $reported != *$'\n'* ]] || {
+      version_probe_error='Source executable did not report the expected product identity.'
+      return 1
+    }
+  fi
+  verified_version=$reported
+}
+# END exact Platform version-probe
+
+# BEGIN exact Platform source-checkout (3e17c0f9)
+# SPDX-License-Identifier: Apache-2.0
+# Source acquisition only. A generated product installer supplies fixed base,
+# source_verify, private work, die and require. The caller owns its lock,
+# build output, publication and any separately authorized setup.
+git_safe() { git -c credential.helper= -c submodule.recurse=false -c http.followRedirects=false "$@"; }
+
+resolve_source() {
+  local inherited_git ref branch
+  require git
+  # Discard inherited Git configuration/identity. A caller may be inside a
+  # checkout whose local URL rewrites differ from official source, or set
+  # TMPDIR inside that checkout.
+  for inherited_git in ${!GIT_@}; do unset "$inherited_git"; done
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https GIT_ASKPASS=/bin/false
+  export GIT_CEILING_DIRECTORIES="$work"
+  git_safe init -q --bare --template= "$work/lookup"
+  ref=$(git_safe -C "$work/lookup" ls-remote --refs "$base.git" refs/heads/main) || die 'Could not resolve official source.'
+  IFS=$'\t' read -r revision branch <<< "$ref"
+  [[ $revision =~ ^[a-f0-9]{40}$ && $branch == refs/heads/main && $ref == "$revision"$'\t'"$branch" ]] || die 'Invalid source revision.'
+}
+
+checkout_source() {
+  source_dir="$work/source"
+  [[ ${revision:-} =~ ^[a-f0-9]{40}$ && ! -e $source_dir && ! -L $source_dir ]] || die 'Invalid or already prepared source checkout.'
+  git_safe init -q --template= "$source_dir"
+  git_safe -C "$source_dir" remote add origin "$base.git"
+  git_safe -C "$source_dir" fetch --no-tags --depth=1 origin "$revision" || die 'Could not fetch the exact source revision.'
+  git_safe -C "$source_dir" checkout -q --detach "$revision" || die 'Could not check out official source.'
+  (
+    cd "$source_dir"
+    [[ $(git rev-parse HEAD) == "$revision" ]] || die 'Source revision mismatch.'
+    [[ -f build.sh && ! -L build.sh && -x build.sh ]] || die 'This source revision has no supported build.sh.'
+    [[ $(git ls-tree HEAD -- build.sh) == 100755\ blob\ *$'\tbuild.sh' ]] || die 'Source build entrypoint is not tracked.'
+  )
+}
+
+verify_source_checkout() (
+  cd "$source_dir"
+  [[ $(git rev-parse HEAD) == "$revision" ]] || die 'Source revision mismatch.'
+  # Existing reviewed consumers have exactly one canonical Platform submodule.
+  [[ $(git ls-tree -r HEAD | awk '$1 == "160000" {print $4}') == platform ]] || die 'Unexpected source submodules.'
+  [[ -f .gitmodules && ! -L .gitmodules ]] || die 'Missing canonical Platform submodule declaration.'
+  git config --no-includes --blob HEAD:.gitmodules -z --list |
+    cmp -s - <(printf '%s\0' $'submodule.platform.path\nplatform' \
+      $'submodule.platform.url\nhttps://github.com/soulsteads/soulsteads-platform') || die 'Unexpected source submodule URL.'
+  case "$source_verify" in
+    scripts/verify-platform.sh|scripts/verify-platform-source.sh|scripts/verify-platform-checkout.sh) ;;
+    *) die 'Unknown product source verification hook.';;
+  esac
+  [[ -f "$source_verify" && ! -L "$source_verify" ]] || die 'Missing source verification hook.'
+  entry=$(git ls-tree HEAD -- "$source_verify")
+  [[ $entry == 100755\ blob\ *$'\t'"$source_verify" || $entry == 100644\ blob\ *$'\t'"$source_verify" ]] || die 'Source verification hook is not a tracked regular file.'
+  bash "$source_verify"
+)
+# END exact Platform source-checkout
+
+
+# Manager-specific release layout. Both root modes use the same official
+# resolver, exact all-payload manifest and measured Linux ABI floor.
+die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+manager_target() {
+    case "$(uname -s):$(uname -m)" in
+        Linux:x86_64) target=linux-x86_64;;
+        Linux:aarch64|Linux:arm64) target=linux-aarch64;;
+        Darwin:x86_64) target=macos-x86_64;;
+        Darwin:arm64) target=macos-arm64;;
+        *) die 'No release archive for this architecture.';;
+    esac
+}
+
+manager_release_plan() {
+    local requested=$1 preview=$2 archive_digest floor_digest actual
+    local linux_x86 linux_arm row pattern selected minimum oldmajor oldminor oldpatch
+    base=https://github.com/soulsteads/soulsteads-agent-manager
+    name=soulsteads-agent-manager
+    executables=$name
+    version=$requested
+    manager_target
+    if command -v sha256sum >/dev/null; then
+        hash_command=(sha256sum)
+    else
+        command -v shasum >/dev/null || die 'Install sha256sum or shasum first.'
+        hash_command=(shasum -a 256)
+    fi
+    resolve_tag
+    bundle="$name-$tag-$target"
+    asset="$bundle.tar.gz"
+    member="$bundle/bin/$name"
+    archive="$work/$asset"
+    url="$base/releases/download/$tag/$asset"
+    setup="$base/blob/$tag/docs/packaged-install.md"
+    expected_names=$(printf '\n%s\n' GLIBC-MINIMUM \
+        "$name-$tag-linux-x86_64.tar.gz" "$name-$tag-linux-aarch64.tar.gz" \
+        "$name-$tag-macos-x86_64.tar.gz" "$name-$tag-macos-arm64.tar.gz" \
+        "${name}_${tag#v}_amd64.deb" "${name}_${tag#v}_arm64.deb")
+    expected_names="$expected_names"$'\n'
+    expected_count=7
+    fetch "$work/SHA256SUMS" 65536 30 "$base/releases/download/$tag/SHA256SUMS"
+    verify_checksum_manifest "$work/SHA256SUMS"
+    archive_digest=$digest
+    if [[ $target == linux-* ]]; then
+        asset=GLIBC-MINIMUM
+        verify_checksum_manifest "$work/SHA256SUMS"
+        floor_digest=$digest
+        fetch "$work/GLIBC-MINIMUM" 1024 30 "$base/releases/download/$tag/GLIBC-MINIMUM"
+        actual=$("${hash_command[@]}" < "$work/GLIBC-MINIMUM")
+        [[ ${actual%% *} == "$floor_digest" ]] || die 'Manager ABI metadata checksum did not match.'
+        # Exact published two-row ABI contract; bounded numeric components.
+        pattern='^(linux-x86_64|linux-aarch64) ([0-9]{1,2})\.([0-9]{1,3})(\.([0-9]{1,3}))?$'
+        linux_x86= linux_arm=
+        while true; do
+            row=
+            if ! IFS= read -r row; then
+                [[ -z $row ]] || die 'Incomplete Manager ABI metadata.'
+                break
+            fi
+            [[ $row =~ $pattern ]] || die 'Malformed Manager ABI metadata.'
+            selected=${BASH_REMATCH[1]}
+            minimum="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[5]:-0}"
+            case "$selected" in
+                linux-x86_64) [[ -z $linux_x86 ]] || die 'Duplicate Manager ABI platform.'; linux_x86=$minimum;;
+                linux-aarch64) [[ -z $linux_arm ]] || die 'Duplicate Manager ABI platform.'; linux_arm=$minimum;;
+            esac
+        done < "$work/GLIBC-MINIMUM"
+        [[ -n $linux_x86 && -n $linux_arm ]] || die 'Missing Manager ABI platform.'
+        case "$target" in linux-x86_64) minimum=$linux_x86;; linux-aarch64) minimum=$linux_arm;; esac
+        if [[ $preview == 0 ]]; then
+            glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || die "The Linux archive requires glibc $minimum or newer."
+            [[ $glibc =~ ^glibc[[:space:]]+([0-9]{1,2})\.([0-9]{1,3})(\.([0-9]{1,3}))?$ ]] || die "The Linux archive requires glibc $minimum or newer."
+            major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[4]:-0}
+            IFS=. read -r oldmajor oldminor oldpatch <<< "$minimum"
+            (( 10#$major > 10#$oldmajor || (10#$major == 10#$oldmajor && (10#$minor > 10#$oldminor || (10#$minor == 10#$oldminor && 10#$patch >= 10#$oldpatch))) )) ||
+                die "The Linux archive requires glibc $minimum or newer."
+        fi
+        asset="$bundle.tar.gz"
+    fi
+    digest=$archive_digest
+}
+manager_download_archive() {
+    local actual
+    printf 'Downloading Agent Manager %s (%s)…\n' "$tag" "$target" >&2
+    fetch "$archive" 268435456 300 "$url"
+    actual=$("${hash_command[@]}" < "$archive")
+    [[ ${actual%% *} == "$digest" ]] || die 'Manager release checksum did not match.'
+}
+
+# For service setup retain the previous full published bundle and legal
+# notices, but admit only regular files/directories under the expected
+# current package layout before extraction. A future different package
+# shape is not silently accepted.
+manager_extract_service_bundle() {
+    local members="$work/archive-members" types="$work/archive-types"
+    (unset TAR_OPTIONS; LC_ALL=C tar -tzf "$archive") > "$members" || die 'Could not list Manager release.'
+    (unset TAR_OPTIONS; LC_ALL=C tar -tvzf "$archive") > "$types" || die 'Could not verify Manager release member types.'
+    LC_ALL=C awk -v prefix="$bundle" -v exe="$name" '
+      {
+        sub(/\/$/, "", $0)
+        if ($0 !~ /^[A-Za-z0-9._+\/-]+$/ || $0 ~ /(^|\/)\.\.?($|\/)/ ||
+            seen[$0]++ || ($0 != prefix && index($0, prefix "/") != 1)) exit 1
+        relative=substr($0, length(prefix)+2)
+        if (relative != "" && relative != "bin" && relative != "bin/" exe &&
+            relative != "LICENSE" && relative != "NOTICE" && relative != "README.md" &&
+            relative != "CHANGELOG.md" && relative != "install.sh" &&
+            relative != "dependency-notices" && index(relative, "dependency-notices/") != 1) exit 1
+      }
+      END {
+        if (!seen[prefix "/bin/" exe] || !seen[prefix "/LICENSE"] ||
+            !seen[prefix "/NOTICE"] || !seen[prefix "/dependency-notices/INDEX.txt"]) exit 1
+      }
+    ' "$members" || die 'Unexpected Manager release bundle layout.'
+    [[ $(wc -l < "$members") == "$(wc -l < "$types")" ]] || die 'Manager archive listing differs.'
+    LC_ALL=C awk 'substr($0, 1, 1) != "-" && substr($0, 1, 1) != "d" {exit 1}' "$types" ||
+        die 'Unexpected Manager release member type.'
+    (unset TAR_OPTIONS; tar -xzf "$archive" -C "$work") || die 'Could not extract the verified Manager release.'
+    release="$work/$bundle"
+    binary="$release/bin/$name"
+    [[ -f $release/LICENSE && ! -L $release/LICENSE && -s $release/LICENSE &&
+       -f $release/NOTICE && ! -L $release/NOTICE && -s $release/NOTICE &&
+       -f $release/dependency-notices/INDEX.txt && ! -L $release/dependency-notices/INDEX.txt &&
+       -d $release/dependency-notices && ! -L $release/dependency-notices &&
+       -f $binary && ! -L $binary && -s $binary ]] || die 'The release archive is missing its executable or notices.'
+    probe_version "$binary" "${tag#v}" || die "$version_probe_error"
+}
+
+manager_source_artifact() {
+    local preview=$1
+    base=https://github.com/soulsteads/soulsteads-agent-manager
+    source_verify=scripts/verify-platform.sh
+    executables=soulsteads-agent-manager
+    manager_target
+    require() { command -v "$1" >/dev/null || die "Missing $1; see the Manager source build guide."; }
+    resolve_source
+    if [[ $preview == 1 ]]; then
+        printf 'Manager source (%s)\nCommit: %s\n' "$target" "$revision"
+        return
+    fi
+    checkout_source
+    [[ -f "$source_dir/Cargo.lock" && ! -L "$source_dir/Cargo.lock" &&
+       $(git -C "$source_dir" ls-tree HEAD -- Cargo.lock) == 100644\ blob\ *$'\tCargo.lock' ]] ||
+        die 'Manager source revision has no tracked Cargo.lock.'
+    verify_source_checkout
+    mkdir -m 700 "$work/source-install"
+    (
+        cd "$source_dir"
+        ./build.sh --install-dir "$work/source-install"
+        [[ -z $(git status --porcelain --untracked-files=no) ]] || die 'Source build changed tracked files.'
+    )
+    binary="$work/source-install/$executables"
+    [[ -f $binary && ! -L $binary && -s $binary && -x $binary ]] || die 'Source build did not produce the expected Manager executable.'
+    (
+        shopt -s nullglob dotglob
+        source_entries=("$work/source-install"/*)
+        [[ ${#source_entries[@]} == 1 ]] || die 'Manager source build produced unexpected install entries.'
+    )
+    probe_version "$binary" || die "$version_probe_error"
+}
+
+
 install_manager() (
-    local script_path=$1
-    shift
     set -euo pipefail
     umask 077
     unset CDPATH
     fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
     usage() {
         cat <<'HELP'
-Usage: bash install.sh --cli-only [--dry-run]
-       bash install.sh [--prepare] [--reuse-state] [--require-setup-code] [--port PORT] [--release | --binary /absolute/path/to/soulsteads-agent-manager]
+Usage: bash install.sh --cli-only [--version vX.Y.Z | --source] [--dry-run]
+       bash install.sh [--prepare] [--reuse-state] [--require-setup-code] [--port PORT] [--release | --version vX.Y.Z | --source | --binary /absolute/path/to/soulsteads-agent-manager]
 
-Install a verified release from a download, build a source checkout with
-Cargo, or copy an explicitly selected Manager binary. Use --release to
-install the pinned release even from a source checkout.
-Use --cli-only to install the pinned published executable without configuration
+Install the latest stable official release or select an exact numeric published
+tag with --version. Use --release as the explicit latest-stable alias,
+--source to clone and build exact official main, or --binary to copy a trusted
+executable. A saved script never builds the caller’s checkout.
+Use --cli-only to install the selected published executable without configuration
 or a service; SOULSTEADS_BIN_DIR may override its install directory.
 Create private configuration/state in ~/.soulsteads/manager, install commands
 under ~/.soulsteads/bin, and start a per-user service
@@ -23,7 +346,7 @@ on Linux (systemd) or macOS (LaunchAgent). Listens on 127.0.0.1:7810 by default.
 Use --prepare to print a foreground startup command without registering or
 starting a service.
 Use --require-setup-code on a new install with a build that supports
-account-enrollment. The pinned v0.2.0 release supports key sign-in only.
+account-enrollment. Release v0.2.0 supports key sign-in only.
 No sudo, agent discovery, remote registration or service control grants.
 Existing installations are never overwritten. See docs/service.md for maintenance.
 HELP
@@ -32,6 +355,9 @@ HELP
     port=7810
     binary=''
     force_release=0
+    requested_version=''
+    source_mode=0
+    verified_version=''
     prepare=0
     require_setup_code=0
     reuse_state=0
@@ -40,14 +366,22 @@ HELP
             -h|--help) usage; exit 0 ;;
             --port) port=${2:?missing port}; shift 2 ;;
             --binary) binary=${2:?missing binary path}; shift 2 ;;
-            --release) force_release=1; shift ;;
+            --release) [[ $force_release == 0 && -z $requested_version && $source_mode == 0 ]] || fail 'Choose one release selection.'; force_release=1; shift ;;
+            --version)
+                [[ $# -ge 2 && $force_release == 0 && -z $requested_version && $source_mode == 0 ]] || fail 'Choose one --version vX.Y.Z.'
+                requested_version=$2
+                [[ $requested_version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#requested_version} -le 40 ]] || fail 'Expected --version vX.Y.Z.'
+                shift 2 ;;
+            --source)
+                [[ $force_release == 0 && -z $requested_version && $source_mode == 0 ]] || fail 'Choose one release or source selection.'
+                source_mode=1; shift ;;
             --prepare) prepare=1; shift ;;
             --require-setup-code) require_setup_code=1; shift ;;
             --reuse-state) reuse_state=1; shift ;;
             *) fail "Unknown argument: $1" ;;
         esac
     done
-    [[ $force_release == 0 || -z $binary ]] || fail 'Choose either --release or --binary.'
+    [[ -z $binary || ( $force_release == 0 && -z $requested_version && $source_mode == 0 ) ]] || fail 'Choose a release or --binary.'
     [[ $reuse_state == 0 || $require_setup_code == 0 ]] ||
         fail '--require-setup-code is for new installations. --reuse-state preserves the existing sign-in method.'
     (( EUID != 0 )) || fail 'Run as your normal user, not with sudo.'
@@ -154,60 +488,27 @@ HELP
 
     release=''
     if [[ -z $binary ]]; then
-        source_dir=''
-        if [[ -n $script_path && $force_release == 0 ]]; then
-            source_dir=$(cd -- "$(dirname "$script_path")" && pwd -P)
-        fi
-        if [[ -n $source_dir && -f $source_dir/Cargo.toml ]] &&
-            grep -Fxq "name = \"$name\"" "$source_dir/Cargo.toml"; then
-            command -v cargo >/dev/null || fail 'Install stable Rust, use --release, or specify --binary.'
-            [[ -f $source_dir/Cargo.lock ]] || fail 'Run install.sh from a complete checkout or use --release.'
-            build=$(mktemp -d "${TMPDIR:-/tmp}/manager-build.XXXXXXXX")
-            trap 'rm -rf -- "$build"' EXIT
-            (cd -- "$source_dir" && cargo build --release --locked --target-dir "$build" --bin "$name")
-            binary=$build/release/$name
+        work=$(mktemp -d "${TMPDIR:-/tmp}/manager-build.XXXXXXXX")
+        work=$(cd -P -- "$work" && pwd -P)
+        check_dir "$work"
+        trap 'rm -rf -- "$work"' EXIT
+        if [[ $source_mode == 1 ]]; then
+            manager_source_artifact 0
         else
-            # Keep this version and its exact platform digests in sync with the tap.
-            version=0.2.0
-            case "$platform:$(uname -m)" in
-                Linux:aarch64|Linux:arm64) target=linux-aarch64; digest=52b5c415b0681326f94d2474ae7510d6c6db7727a0e8ad0b68e8d1b47de960f8 ;;
-                Linux:x86_64) target=linux-x86_64; digest=ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511 ;;
-                Darwin:arm64) target=macos-arm64; digest=d1d8066027a811296483696d458a0c98e1b42fdd6aea14ab670b647f0307bce3 ;;
-                Darwin:x86_64) target=macos-x86_64; digest=c5e6e61624dcd4f1ba2a1e711589e8701d6014ec689e936d7a6ee12a1e1a28d6 ;;
-                *) fail 'No release archive for this architecture; build from a checkout.' ;;
-            esac
-            if [[ $platform == Linux ]]; then
-                requirement='The Linux archive requires glibc 2.39 or newer. Use a compatible host or build from a checkout and supply --binary.'
-                glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || fail "$requirement"
-                [[ $glibc =~ ^glibc[[:space:]]+([0-9]{1,2})\.([0-9]{1,3})(\.[0-9]+)?$ ]] ||
-                    fail "$requirement"
-                (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 39) )) ||
-                    fail "$requirement"
-            fi
-            build=$(mktemp -d "${TMPDIR:-/tmp}/manager-build.XXXXXXXX")
-            trap 'rm -rf -- "$build"' EXIT
-            bundle=$name-v$version-$target
-            archive=$build/$bundle.tar.gz
-            printf 'Downloading Agent Manager v%s (%s)…\n' "$version" "$target" >&2
-            curl -q --fail --silent --show-error --location --proto '=https' \
-                --proto-redir '=https' --connect-timeout 15 --max-time 180 --retry 2 \
-                "https://github.com/soulsteads/soulsteads-agent-manager/releases/download/v$version/$bundle.tar.gz" \
-                -o "$archive" || fail 'Could not download the pinned Manager release. Check your connection and retry.'
-            actual=$(openssl dgst -sha256 -r "$archive")
-            [[ ${actual%% *} == "$digest" ]] || fail 'Manager release checksum did not match.'
-            (unset TAR_OPTIONS; tar -xzf "$archive" -C "$build") ||
-                fail 'Could not extract the verified Manager release.'
-            release=$build/$bundle
-            binary=$release/bin/$name
-            [[ -f $release/LICENSE && -f $release/NOTICE && -d $release/dependency-notices ]] ||
-                fail 'The release archive is missing its notices.'
+            manager_release_plan "$requested_version" 0
+            manager_download_archive
+            manager_extract_service_bundle
         fi
     fi
     [[ $binary = /* && -f $binary && -x $binary ]] || fail 'Choose an absolute executable path.'
     # Validate any existing published destination before it could be executed
     # as an explicitly supplied binary, and before creating state.
     if [[ -e $exe || -L $exe ]]; then verify_exe; fi
-    [[ $("$binary" --version) == "$name "* ]] || fail 'Expected an Agent Manager binary.'
+    if [[ -n ${verified_version:-} ]]; then
+        [[ $verified_version == "$name "* ]] || fail 'Expected an Agent Manager binary.'
+    else
+        [[ $("$binary" --version) == "$name "* ]] || fail 'Expected an Agent Manager binary.'
+    fi
     enrollment_supported=0
     if [[ $reuse_state == 0 ]]; then
         if "$binary" account-enrollment --help >/dev/null 2>&1; then
@@ -377,70 +678,36 @@ set -euo pipefail
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 dry_run=0
-case $#:${1:-} in
-  0:) ;;
-  1:--dry-run) dry_run=1 ;;
-  1:--help|1:-h)
-    printf '%s\n' 'Usage: bash install.sh --cli-only [--dry-run]' \
-      'Install the published CLI only. Does not configure or start the product.'
-    exit 0
-    ;;
-  *) die 'Unknown arguments. See --help.' ;;
-esac
-
-os=$(uname -s) || die 'Could not detect the operating system.'
-arch=$(uname -m) || die 'Could not detect the CPU architecture.'
-case "$os:$arch" in
-  Linux:x86_64) host=linux-x86_64;;
-  Linux:aarch64|Linux:arm64) host=linux-aarch64;;
-  Darwin:arm64) host=macos-arm64;;
-  Darwin:x86_64) host=macos-x86_64;;
-  *) host=unknown;;
-esac
-case $host in
-  linux-x86_64)
-    asset=soulsteads-agent-manager-v0.2.0-linux-x86_64.tar.gz
-    digest=ed6a8909dd91202e614bde276e9f262c8b04ba536f5a14aa838315c5ee4ec511
-    min_glibc=2.39
-    member=soulsteads-agent-manager-v0.2.0-linux-x86_64/bin/soulsteads-agent-manager
-    ;;
-  linux-aarch64)
-    asset=soulsteads-agent-manager-v0.2.0-linux-aarch64.tar.gz
-    digest=52b5c415b0681326f94d2474ae7510d6c6db7727a0e8ad0b68e8d1b47de960f8
-    min_glibc=2.39
-    member=soulsteads-agent-manager-v0.2.0-linux-aarch64/bin/soulsteads-agent-manager
-    ;;
-  macos-arm64)
-    asset=soulsteads-agent-manager-v0.2.0-macos-arm64.tar.gz
-    digest=d1d8066027a811296483696d458a0c98e1b42fdd6aea14ab670b647f0307bce3
-    min_glibc=-
-    member=soulsteads-agent-manager-v0.2.0-macos-arm64/bin/soulsteads-agent-manager
-    ;;
-  macos-x86_64)
-    asset=soulsteads-agent-manager-v0.2.0-macos-x86_64.tar.gz
-    digest=c5e6e61624dcd4f1ba2a1e711589e8701d6014ec689e936d7a6ee12a1e1a28d6
-    min_glibc=-
-    member=soulsteads-agent-manager-v0.2.0-macos-x86_64/bin/soulsteads-agent-manager
-    ;;
-  *) die "No prebuilt archive for $os $arch." ;;
-esac
-tag=v0.2.0
-repo=soulsteads-agent-manager
+requested_version=''
+source_mode=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run) [[ $dry_run == 0 ]] || die 'Use --dry-run once.'; dry_run=1;;
+        --version)
+            [[ $# -ge 2 && -z $requested_version && $source_mode == 0 ]] || die 'Expected one --version vX.Y.Z.'
+            requested_version=$2
+            [[ $requested_version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && ${#requested_version} -le 40 ]] || die 'Expected --version vX.Y.Z.'
+            shift;;
+        --source)
+            [[ $source_mode == 0 && -z $requested_version ]] || die 'Choose one release or source selection.'
+            source_mode=1;;
+        --help|-h)
+            [[ $# -eq 1 && $dry_run == 0 && -z $requested_version && $source_mode == 0 ]] || die 'Use --help by itself.'
+            printf '%s\n' 'Usage: bash install.sh --cli-only [--version vX.Y.Z | --source] [--dry-run]' \
+                'Install the latest stable or exact published CLI, or build official main. Does not configure or start the product.'
+            exit 0;;
+        *) die 'Unknown arguments. See --help.';;
+    esac
+    shift
+done
 name=soulsteads-agent-manager
-base="https://github.com/soulsteads/$repo"
-url="$base/releases/download/$tag/$asset"
-setup="$base/blob/$tag/docs/packaged-install.md"
 [[ ${HOME:-} == /* ]] || die 'HOME must be an absolute path.'
 bin_dir=${SOULSTEADS_BIN_DIR:-$HOME/.soulsteads/bin}
 bin_dir=${bin_dir%/}
 [[ $bin_dir == /* && $bin_dir != / ]] || die 'SOULSTEADS_BIN_DIR must be an absolute user-owned directory, not /.'
 
-if [[ $dry_run == 1 ]]; then
-  printf '%s %s\nArchive: %s\nSHA-256: %s\nInstall path: %s/%s\n' "$name" "$tag" "$url" "$digest" "$bin_dir" "$name"
-  exit 0
-fi
 
-require() { command -v "$1" >/dev/null || die "Missing $1. Setup guide: $setup"; }
+require() { command -v "$1" >/dev/null || die "Missing $1."; }
 
 [[ $EUID != 0 ]] || die 'Run as your normal user, not root or sudo.'
 require stat
@@ -491,22 +758,7 @@ install_directory() {
 
 install_directory "$bin_dir"
 require curl
-if command -v sha256sum >/dev/null; then
-  hash_command=(sha256sum)
-else
-  require shasum
-  hash_command=(shasum -a 256)
-fi
-
-if [[ $host == linux-* ]]; then
-  requirement="The selected $host binary requires glibc $min_glibc or newer. Setup guide: $setup"
-  glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || die "$requirement"
-  [[ $glibc =~ ^glibc\ ([0-9]{1,2})\.([0-9]{1,3})(\.[0-9]+)?$ ]] || die "$requirement"
-  major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
-  required_major=${min_glibc%.*} required_minor=${min_glibc#*.}
-  (( 10#$major > 10#$required_major || (10#$major == 10#$required_major && 10#$minor >= 10#$required_minor) )) || die "$requirement"
-fi
-require tar
+if [[ $source_mode == 0 ]]; then require tar; fi
 
 umask 077
 temp_dir=${TMPDIR:-/tmp}
@@ -520,12 +772,17 @@ trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-printf 'Downloading %s %s…\n' "$name" "$tag" >&2
-curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-  --connect-timeout 15 --max-time 300 --max-filesize 268435456 --output "$work/$asset" "$url" \
-  || die "Download failed: $url"
-actual=$("${hash_command[@]}" < "$work/$asset")
-[[ ${actual%% *} == "$digest" ]] || die "SHA-256 mismatch for $asset; nothing installed."
+if [[ $source_mode == 1 ]]; then
+    manager_source_artifact "$dry_run"
+    if [[ $dry_run == 1 ]]; then exit 0; fi
+else
+    manager_release_plan "$requested_version" "$dry_run"
+    if [[ $dry_run == 1 ]]; then
+        printf '%s %s\nArchive: %s\nSHA-256: %s\nInstall path: %s/%s\n' "$name" "$tag" "$url" "$digest" "$bin_dir" "$name"
+        exit 0
+    fi
+    manager_download_archive
+fi
 
 # Stage in the destination directory's filesystem, then publish with a hard
 # link to the directory, not to a replaceable destination pathname.
@@ -556,18 +813,23 @@ publish_file() (
 )
 
 
-# Read only the expected verified archive member; never extract archive paths.
-(unset TAR_OPTIONS; tar -xOzf "$work/$asset" -- "$member") > "$work/$name" ||
-  die "Could not extract $name from $asset."
-[[ -s $work/$name ]] || die "Missing executable $name in $asset."
-publish_file "$work/$name" "$bin_dir" 0755
-
-printf 'Installed %s %s: %s/%s\n' "$name" "$tag" "$bin_dir" "$name"
+if [[ $source_mode == 1 ]]; then
+    publish_file "$binary" "$bin_dir" 0755
+    printf 'Installed %s source %s: %s/%s\n' "$name" "$revision" "$bin_dir" "$name"
+else
+    # Read only the expected verified archive member; never extract archive paths.
+    (unset TAR_OPTIONS; tar -xOzf "$archive" -- "$member") > "$work/$name" ||
+        die "Could not extract $name from $asset."
+    [[ -s $work/$name ]] || die "Missing executable $name in $asset."
+    probe_version "$work/$name" "${tag#v}" || die "$version_probe_error"
+    publish_file "$work/$name" "$bin_dir" 0755
+    printf 'Installed %s %s: %s/%s\n' "$name" "$tag" "$bin_dir" "$name"
+fi
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) printf 'Use short command names in this terminal: export PATH=%q:"$PATH"\n' "$bin_dir";;
 esac
-printf 'Nothing was configured or started.\nNext: %s\n' "$setup"
+printf 'Nothing was configured or started.\nNext: %s\n' "${setup:-https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md}"
 )
 # Parse both complete implementations and this entire dispatch before any setup.
 {
@@ -575,6 +837,6 @@ printf 'Nothing was configured or started.\nNext: %s\n' "$setup"
     shift
     install_manager_cli_only "$@"
   else
-    install_manager "${BASH_SOURCE[0]:-}" "$@"
+    install_manager "$@"
   fi
 }

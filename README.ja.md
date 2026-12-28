@@ -67,15 +67,17 @@ Agent inventory の **Overview**（概要）から、どのマシンが情報を
 <a id="quickstart"></a>
 ## クイックスタート
 
-**Bash** はチェックサムで固定されたリリースをインストールし、プライベートな Web コンソールを起動します。`sudo` は使わず、自分のユーザーで実行してください。[インストーラーを確認](install.sh) · [システム要件](docs/service.md#first-install)
+**Bash** は公開チェックサムを検証した最新の公式安定版をインストールし、プライベートな Web コンソールを起動します。`sudo` は使わず、自分のユーザーで実行してください。[インストーラーを確認](install.sh) · [システム要件](docs/service.md#first-install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+公開済みの特定のバージョンを選択するか、公式 main をビルドするには、[インストールモード](docs/service.md#choose-what-to-install)を参照してください。
+
 表示されたアドレスを同じマシンのブラウザーで開き、画面の案内に従います：
 
-- **Access key:** インストーラーが案内したパスにある秘密のキーを使います。他者に公開しないでください。現在固定されている公開リリースを新規インストールすると、この案内が表示されます。
+- **Access key:** インストーラーが案内したパスにある秘密のキーを使います。他者に公開しないでください。公開リリース v0.2.0を新規インストールすると、この案内が表示されます。
 - **One-time enrollment code:** Manager のホストでインストーラーが表示したコマンドを実行します。ブラウザーにコードを入力してオーナーアカウントを作成し、ユーザー名とパスワードでログインします。パスワードはパスワードマネージャーに保存してください。このログイン方式にはパスワードのリセットやローテーションがまだありません。
 - **Private setup key:** 古いインストールでこの案内が表示された場合は、[初回ログインガイド](docs/service.md#first-sign-in)に従ってアカウントを設定してください。
 
@@ -83,7 +85,7 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 
 **最初の成功確認：** ログインして **Machines** を開き、**local** とその **console** リソースを探します。これでコンソールが稼働していることは確認できますが、エージェントが登録済みまたは準備完了であることの証明ではありません。
 
-まだサービスを起動したくない場合は、**CLI のみをインストール**してください。Bash は Homebrew と同じ公開済み Manager リリースをダウンロードします。チェックアウトやコンパイラーは不要です：
+まだサービスを起動したくない場合は、**CLI のみをインストール**してください。Bash は最新の公式安定版をダウンロードします。チェックアウトやコンパイラーは不要です。Homebrew が固定するバージョンと異なる場合があります：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only

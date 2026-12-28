@@ -67,15 +67,17 @@ Agent Manager 为团队提供自托管的 Web 控制台，用于查看跨机器�
 <a id="quickstart"></a>
 ## 快速开始
 
-**Bash** 安装经校验和锁定的版本并启动私有 Web 控制台。请使用自己的用户身份运行，不要使用 `sudo`。[查看安装脚本](install.sh) · [系统要求](docs/service.md#first-install)
+**Bash** 安装核对公开校验和后的最新官方稳定版并启动私有 Web 控制台。请使用自己的用户身份运行，不要使用 `sudo`。[查看安装脚本](install.sh) · [系统要求](docs/service.md#first-install)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+若要选择指定的发布版本或构建官方 main，请参阅[安装模式](docs/service.md#choose-what-to-install)。
+
 在同一台机器上，用浏览器打开安装器打印的地址，并根据看到的提示操作：
 
-- **Access key:** 使用安装器打印的路径中的私有密钥，妥善保管。目前锁定的发布版本全新安装时会显示此提示。
+- **Access key:** 使用安装器打印的路径中的私有密钥，妥善保管。v0.2.0 发布版本全新安装时会显示此提示。
 - **One-time enrollment code:** 在 Manager 主机上运行安装器打印的命令，在浏览器中输入验证码、创建所有者账户，再用用户名和密码登录。请把密码保存在密码管理器中：该登录方式尚不支持密码重置或轮换。
 - **Private setup key:** 如果旧安装显示此提示，请根据[首次登录指南](docs/service.md#first-sign-in)设置账户。
 
@@ -83,7 +85,7 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 
 **首次确认成功：** 登录后打开 **Machines**，寻找 **local** 及其 **console** 资源。这只能确认控制台正在运行，不能证明智能体已登记或就绪。
 
-如果暂时不想启动服务，可以**只安装 CLI**。Bash 会下载与 Homebrew 相同的已发布 Manager 版本，无需克隆代码库或安装编译器：
+如果暂时不想启动服务，可以**只安装 CLI**。Bash 会下载最新官方稳定版，无需克隆代码库或安装编译器。Homebrew 可能固定在其他版本：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
