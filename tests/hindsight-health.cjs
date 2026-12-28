@@ -96,6 +96,22 @@ url='http://127.0.0.1:${server.address().port}/dashboard'
       const [opened] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
       await opened.getByRole("heading", { name: "Hindsight fixture dashboard" }).waitFor();
       await opened.close();
+      if (await menu.isVisible()) await menu.click();
+      await page.getByRole("button", { name: "Software", exact: true }).click();
+      const hindsight = page.locator(".software-card").filter({ has: page.getByRole("heading", { name: "Hindsight", exact: true }) });
+      await hindsight.getByText(/lab \/ memory/).first().waitFor({ timeout: 3500 });
+      const writes = [];
+      page.on("request", request => {
+        if (request.url().startsWith(url + "/api/") && request.method() !== "GET") writes.push(request.url());
+      });
+      await hindsight.getByRole("button", { name: "Set up Hindsight", exact: true }).click({ timeout: 3500 });
+      const plan = page.locator("#plan");
+      await plan.getByRole("heading", { name: "Preview and confirm on the host", exact: true }).waitFor();
+      assert.match(await plan.innerText(), /soulsteads-agent-manager hindsight install/);
+      assert.match(await plan.innerText(), /Nothing is installed by this page/);
+      assert.match(await plan.innerText(), /soulsteads-agent-manager hindsight status/);
+      assert.equal(await page.getByRole("button", { name: "Build instructions", exact: true }).isVisible(), false);
+      assert.deepEqual(writes, []);
       await page.close();
     }
   } finally {

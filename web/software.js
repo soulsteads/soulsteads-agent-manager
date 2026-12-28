@@ -1,5 +1,5 @@
 "use strict";
-// Release snapshot of twelve stable products and the separate Skillstore Rust preview.
+// Release snapshot of Soulsteads products and the supported upstream Hindsight wheel.
 // This is reference information, not an installed version, a package source or upgrade authority.
 const softwareCatalog = [
   {
@@ -73,6 +73,13 @@ const softwareCatalog = [
     "repo": "soulsteads-chat-connector",
     "tag": "v0.2.0",
     "summary": "Build chat integrations with the standalone connector SDK."
+  },
+  {
+    "kind": "hindsight",
+    "repo": "hindsightai/hindsight",
+    "upstream": true,
+    "tag": "v1.4.1",
+    "summary": "Run an independent memory API for your agents."
   },
   {
     "kind": "skillstore-rust",

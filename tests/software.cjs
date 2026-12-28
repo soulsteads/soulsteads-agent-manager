@@ -148,8 +148,11 @@ local='${join(root, "offline.toml")}'
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByText("east / harness-local · Path present", { exact: true }).waitFor();
       const cards = page.locator(".software-card");
-      assert.equal(await cards.count(), 13);
-      assert.equal(await page.getByRole("link", { name: "Latest release", exact: true }).count(), 12);
+      assert.equal(await cards.count(), 14);
+      assert.equal(await page.getByRole("link", { name: "Latest release", exact: true }).count(), 13);
+      const hindsight = cards.filter({ has: page.getByRole("heading", { name: "Hindsight", exact: true }) });
+      assert.equal(await hindsight.getByRole("link", { name: "Latest release" }).getAttribute("href"),
+        "https://github.com/hindsightai/hindsight/releases/latest");
       const beta = cards.filter({ has: page.getByRole("heading", { name: "Skillstore Rust beta", exact: true }) });
       assert.equal(await beta.getByRole("link", { name: "Preview release" }).getAttribute("href"),
         "https://github.com/soulsteads/soulsteads-agent-skillstore/releases/tag/rust-v0.2.0-beta.1");

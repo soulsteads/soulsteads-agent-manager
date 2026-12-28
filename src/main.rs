@@ -34,6 +34,7 @@ mod enrollment;
 mod hermes;
 mod hermes_plugins;
 mod hermes_skillstore_plugin;
+mod hindsight;
 mod journal;
 mod manager_preferences;
 #[rustfmt::skip]
@@ -113,6 +114,11 @@ enum Command {
     Service {
         #[command(subcommand)]
         action: manager_service::Action,
+    },
+    /// Set up and manage a standalone Hindsight Linux user service on this host.
+    Hindsight {
+        #[command(subcommand)]
+        action: hindsight::Action,
     },
     /// Identify the compile-time service shim in an explicitly enabled test build.
     #[cfg(feature = "activation-fixture")]
@@ -383,6 +389,7 @@ async fn main() -> Result<()> {
     match Cli::parse().command {
         Command::App { port, open_setup } => manager_app::launch(port, open_setup)?,
         Command::Service { action } => manager_service::run(action)?,
+        Command::Hindsight { action } => hindsight::run(action).await?,
         #[cfg(feature = "activation-fixture")]
         Command::ActivationFixturePath => println!("{}", node::systemctl_program()),
         Command::GrantMessagingSettings {
