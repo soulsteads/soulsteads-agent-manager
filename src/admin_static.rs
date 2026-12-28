@@ -369,7 +369,7 @@ mod tests {
         // created under the test account's own physical home, then removed.
         let home = std::env::var_os("HOME").context("test HOME required")?;
         let parent = PathBuf::from(home).canonicalize()?;
-        let fixture = tempfile::Builder::new()
+        let fixture = crate::paths::private_fixture_builder()
             .prefix("manager-admin-policy-test-")
             .tempdir_in(parent)?;
         let root = fixture.path().join("config");

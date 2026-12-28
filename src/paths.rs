@@ -49,10 +49,20 @@ impl ManagerPaths {
     }
 }
 
+// Policy checks inspect ancestors. Create the fixture root privately even
+// when the developer's umask allows group writes.
+#[cfg(test)]
+pub(crate) fn private_fixture_builder() -> tempfile::Builder<'static, 'static> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut builder = tempfile::Builder::new();
+    builder.permissions(std::fs::Permissions::from_mode(0o700));
+    builder
+}
+
 #[cfg(test)]
 pub(crate) fn split_fixture() -> anyhow::Result<(tempfile::TempDir, ManagerPaths)> {
     use std::os::unix::fs::DirBuilderExt;
-    let dir = tempfile::tempdir()?;
+    let dir = private_fixture_builder().tempdir()?;
     let parent = dir.path().canonicalize()?;
     let config = parent.join("config");
     let state = parent.join("state");
@@ -79,6 +89,14 @@ pub(crate) fn private_fixture_file(path: &Path, contents: &[u8]) -> anyhow::Resu
 mod tests {
     use super::*;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    #[test]
+    fn split_fixture_has_an_owner_only_parent() -> anyhow::Result<()> {
+        let (root, _) = split_fixture()?;
+        let mode = std::fs::metadata(root.path())?.permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        Ok(())
+    }
 
     #[test]
     fn split_fixture_rejects_aliased_nested_missing_and_nonprivate_paths() -> anyhow::Result<()> {

@@ -1227,7 +1227,7 @@ mod local {
 
         #[test]
         fn observation_distinguishes_prerequisite_and_staging_failures() -> Result<()> {
-            let fixture = tempfile::tempdir()?;
+            let fixture = crate::paths::private_fixture_builder().tempdir()?;
             let root = fixture.path().join("install");
             fs::create_dir(&root)?;
             fs::set_permissions(&root, Permissions::from_mode(0o700))?;
@@ -1294,7 +1294,7 @@ mod local {
 
         #[test]
         fn directory_rebind_leaves_replacement_tree_untouched() -> Result<()> {
-            let fixture = tempfile::tempdir()?;
+            let fixture = crate::paths::private_fixture_builder().tempdir()?;
             let root = fixture.path().join("root");
             let moved = fixture.path().join("retained");
             fs::create_dir(&root)?;
@@ -1321,7 +1321,7 @@ mod local {
 
         #[test]
         fn stage_creation_remains_bound_to_retained_root() -> Result<()> {
-            let fixture = tempfile::tempdir()?;
+            let fixture = crate::paths::private_fixture_builder().tempdir()?;
             let root = fixture.path().join("root");
             let moved = fixture.path().join("retained");
             fs::create_dir(&root)?;
@@ -1342,12 +1342,15 @@ mod local {
 
         #[test]
         fn install_parent_requires_the_same_physical_ancestors() -> Result<()> {
-            let fixture = tempfile::tempdir()?;
+            use std::os::unix::fs::DirBuilderExt;
+            let fixture = crate::paths::private_fixture_builder().tempdir()?;
             let ancestor = fixture.path().join("parent");
             let previous = fixture.path().join("previous");
             let path = ancestor.join("install");
-            fs::create_dir_all(&path)?;
-            fs::set_permissions(&path, Permissions::from_mode(0o700))?;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&path)?;
             let bound = InstallRoot::open(&path)?;
             fs::write(ancestor.join("unrelated"), b"not part of the binding")?;
             bound.recheck()?;
@@ -1358,7 +1361,7 @@ mod local {
             assert!(bound.recheck().is_err());
 
             fs::remove_file(&ancestor)?;
-            fs::create_dir(&ancestor)?;
+            fs::DirBuilder::new().mode(0o700).create(&ancestor)?;
             fs::rename(previous.join("install"), &path)?;
             assert_eq!(
                 InstallRoot::open(&path)?.file.metadata()?.ino(),

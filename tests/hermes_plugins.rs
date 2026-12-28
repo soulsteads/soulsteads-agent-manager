@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
     process::{Command, Stdio},
 };
@@ -46,13 +46,21 @@ fn inventories_and_disables_only_the_selected_enrolled_profile() {
     let policy = base.join("node.toml");
     for home in [&first, &second] {
         let folder = home.join("plugins/reporting");
-        fs::create_dir_all(&folder).unwrap();
-        fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&folder)
+            .unwrap();
         fs::write(home.join("config.yaml"), INITIAL).unwrap();
         fs::set_permissions(home.join("config.yaml"), fs::Permissions::from_mode(0o600)).unwrap();
         fs::write(
             folder.join("plugin.yaml"),
             "name: reporting\nkind: standalone\ndescription: hidden_fixture_manifest\n",
+        )
+        .unwrap();
+        fs::set_permissions(
+            folder.join("plugin.yaml"),
+            fs::Permissions::from_mode(0o600),
         )
         .unwrap();
     }

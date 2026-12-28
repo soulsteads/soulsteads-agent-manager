@@ -1303,7 +1303,7 @@ mod tests {
     use super::*;
     use std::{
         fs,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
         sync::{Arc, Barrier},
     };
 
@@ -1314,6 +1314,14 @@ mod tests {
         home: PathBuf,
         config: PathBuf,
         policy: InstallPolicy,
+    }
+
+    fn unit_directory(unit: &Path) {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent(unit))
+            .unwrap();
     }
 
     fn directory(path: &Path) {
@@ -1337,7 +1345,9 @@ mod tests {
             } else {
                 PathBuf::from("/tmp")
             };
-            let root = tempfile::tempdir_in(scratch).unwrap();
+            let root = crate::paths::private_fixture_builder()
+                .tempdir_in(scratch)
+                .unwrap();
             let base = root.path();
             for name in ["stage", "bin", "registries", "state", "home"] {
                 directory(&base.join(name));
@@ -1602,7 +1612,7 @@ mod tests {
         );
         fs::remove_file(&fixture.policy.executable).unwrap();
         let path = fixture.layout().unit;
-        fs::create_dir_all(parent(&path)).unwrap();
+        unit_directory(&path);
         file(&path, b"other unit", 0o600);
         assert_eq!(
             fixture.invoke(Operation::Preview).outcome,
@@ -1630,6 +1640,8 @@ mod tests {
         let layout = fixture.layout();
         let state = Directory::owned(&fixture.policy.state, layout.uid, true, false).unwrap();
         state.file.try_lock().unwrap();
+        let guard = StateLock(&state.file);
+        let copied_for_child = state.file.try_clone().unwrap();
         let pending = Receipt {
             schema: 1,
             binding: layout.binding("local-machine", &state),
@@ -1640,6 +1652,8 @@ mod tests {
         publish_receipt(&state, &pending).unwrap();
         assert_eq!(fixture.confirm(&revision, ticket).outcome, Outcome::Unknown);
         assert_eq!(fixture.invoke(Operation::Preview).outcome, Outcome::Unknown);
+        // A concurrent child may retain the descriptor until exec.
+        drop(guard);
         drop(state);
         let on_disk = fs::read(fixture.receipt()).unwrap();
         assert_eq!(
@@ -1651,6 +1665,7 @@ mod tests {
             fixture.confirm(&revision, Uuid::new_v4()).outcome,
             Outcome::Conflict
         );
+        drop(copied_for_child);
         assert_eq!(fs::read(fixture.receipt()).unwrap(), on_disk);
         assert!(
             !fixture.policy.executable.exists()
@@ -1738,7 +1753,7 @@ mod tests {
             0o600,
         );
         let layout = f.layout();
-        fs::create_dir_all(parent(&layout.unit)).unwrap();
+        unit_directory(&layout.unit);
         file(&layout.unit, &layout.unit_bytes(), 0o600);
         f
     }
