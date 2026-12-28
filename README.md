@@ -59,6 +59,8 @@ Open an agent to see its registered resources grouped by machine. This example s
 
 Install the latest stable official release, verify its published checksums, and start a private local web console. Run this as your own user. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
 
+**Linux compatibility.** Stable v0.2.0 CLI-only installation was tested on Debian 13 and Arch Linux (x86-64). Native archives require glibc 2.39+ (e.g. Ubuntu 24.04+, Debian 13 or current Arch); older glibc and musl-based Alpine are not covered by these binaries. Use Bash, curl, tar and standard checksum tools as a normal user; no DEB or distro package manager is needed. Full Linux setup below additionally requires OpenSSL and a systemd user session; Omarchy is Arch-based, but its desktop and user-service behavior were not part of the distro CLI checks.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
