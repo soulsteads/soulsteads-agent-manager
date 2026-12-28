@@ -14,6 +14,8 @@ default = ["vault"]
 vault = ["dep:age", "dep:base64", "dep:ssh-key"]
 # Pure opt-in binary test fixture; no production module registration.
 readiness-projection-pilot = []
+# Synthetic integration-test target only; no runtime wiring.
+team-identity-pilot = []
 
 [dependencies]
 age = { version = "=0.13.0", default-features = false, optional = true }
@@ -41,3 +43,8 @@ yaml-rust2 = { version = "0.13.2", default-features = false }
 
 libc = "0.2"
 tempfile = "3"
+
+[[test]]
+name = "team_identity_pilot"
+path = "tests/team_identity_pilot.rs"
+required-features = ["team-identity-pilot"]
