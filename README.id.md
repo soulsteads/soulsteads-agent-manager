@@ -70,7 +70,7 @@ Buka agen untuk melihat sumber daya terdaftar yang dikelompokkan berdasarkan mes
 **Bash** menginstal rilis yang dikunci dengan checksum dan memulai konsol web privat Anda. Jalankan sebagai pengguna Anda sendiri, bukan dengan `sudo`. [Periksa penginstal](install.sh) · [Persyaratan sistem](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 Buka alamat yang ditampilkan dengan browser pada mesin yang sama, kemudian ikuti petunjuk yang terlihat:
@@ -86,7 +86,7 @@ Lihat [masuk pertama dan akses jarak jauh](docs/service.md#first-sign-in) untuk 
 **Instal CLI saja** jika Anda belum ingin memulai layanan. Bash mengunduh rilis Manager yang sama dengan Homebrew, tanpa checkout repositori atau kompiler:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 Ikuti petunjuk PATH yang ditampilkan jika diperlukan. Atau, instal dengan Homebrew:

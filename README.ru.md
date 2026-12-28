@@ -70,7 +70,7 @@ Agent Manager предоставляет вашей команде самост�
 **Bash** устанавливает релиз, закреплённый контрольной суммой, и запускает частную веб-консоль. Выполняйте от своего пользователя, не через `sudo`. [Изучить установщик](install.sh) · [Системные требования](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 Откройте выведенный адрес в браузере на той же машине и следуйте отображаемой подсказке:
@@ -86,7 +86,7 @@ Agent Manager предоставляет вашей команде самост�
 **Установите только CLI**, если пока не хотите запускать сервис. Bash загружает тот же опубликованный релиз Manager, что и Homebrew, без клонирования репозитория и компилятора:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 При необходимости следуйте выведенным инструкциям по PATH. Или установите через Homebrew:

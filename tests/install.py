@@ -512,17 +512,26 @@ def test_documented_download():
         assert len(matches) == 1, (doc, url)
         snippets.append((url, matches[0]))
 
+    scripts = {
+        public_url: (ROOT / 'install.sh').read_bytes(),
+        cli_url: (ROOT / 'scripts/install-release.sh').read_bytes(),
+    }
+    for url, snippet in snippets:
+        assert snippet == f'curl -fsSL {url} | bash', snippet
+        assert scripts[url].endswith(b'\n}\n')
+
     class InstallerDownload(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == '/empty-failure':
+            if self.path.endswith('/empty-failure'):
                 self.send_response(404)
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
-            late_failure = self.path == '/late-failure'
-            payload = b'printf executed > "$HOME/installer-executed"\n'
+            kind, route = self.path.strip('/').split('/')
+            source = scripts[cli_url if kind == 'cli' else public_url]
+            payload = source[:-2] if route == 'interrupted' else source
             self.send_response(200)
-            self.send_header('Content-Length', str(len(payload) + int(late_failure)))
+            self.send_header('Content-Length', str(len(source)))
             self.end_headers()
             self.wfile.write(payload)
 
@@ -535,35 +544,45 @@ def test_documented_download():
         downloads.mkdir()
         env = install_environment(home, host_platform.system())
         env.update(TMPDIR=str(downloads), NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
+        # On the default service path, a controlled missing login session
+        # proves the authentic complete payload executes without starting a job.
+        for manager in ('systemctl', 'launchctl'):
+            (home / manager).write_text('#!/bin/sh\nexit 1\n')
         before = set(home.rglob('*'))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
-        def invoke(route, url, snippet):
-            local_url = f'http://127.0.0.1:{server.server_port}/{route}'
-            return subprocess.run(['/bin/bash', '-c', snippet.replace(url, local_url)], env=env,
+        def invoke(route, url, snippet, dry_run=False):
+            kind = 'cli' if url == cli_url else 'manager'
+            local_url = f'http://127.0.0.1:{server.server_port}/{kind}/{route}'
+            command = snippet.replace(url, local_url)
+            if dry_run:
+                command += ' -s -- --dry-run'
+            return subprocess.run(['/bin/bash', '-c', command], env=env,
                                   cwd=home, capture_output=True, timeout=45)
 
         try:
-            marker = home / 'installer-executed'
             for url, snippet in snippets:
                 result = invoke('empty-failure', url, snippet)
-                assert result.returncode == 22, result.stderr
+                # A plain Bash pipeline reports the final command's exit code;
+                # prove the actual curl failure and no installer side effects.
+                assert b'404' in result.stderr, result.stderr
                 assert set(home.rglob('*')) == before, 'Empty download left files'
-                result = invoke('late-failure', url, snippet)
-                assert result.returncode == 18, result.stderr
-                assert set(home.rglob('*')) == before, 'Failed download executed Bash or left files'
-                result = invoke('complete', url, snippet)
-                assert result.returncode == 0, result.stderr
-                assert marker.read_text() == 'executed'
-                marker.unlink()
-                assert set(home.rglob('*')) == before, 'Temporary download was not removed'
+                result = invoke('interrupted', url, snippet)
+                assert result.returncode != 0, result.stderr
+                assert b'syntax error' in result.stderr, result.stderr
+                assert set(home.rglob('*')) == before, 'Interrupted download created files'
+                result = invoke('complete', url, snippet, dry_run=url == cli_url)
+                if url == cli_url:
+                    assert result.returncode == 0 and b'v0.2.0' in result.stdout, result.stderr
+                    assert b'SHA-256:' in result.stdout, result.stdout
+                else:
+                    assert result.returncode != 0 and b'Nothing was installed.' in result.stderr, result.stderr
+                assert set(home.rglob('*')) == before
         finally:
             server.shutdown()
             thread.join()
-            if (home / 'pid').exists():
-                os.kill(int((home / 'pid').read_text()), signal.SIGTERM)
-    print('PASS: documented commands run only after a complete download and clean up')
+    print('PASS: documented plain pipelines refuse incomplete installer bodies without writes; complete authentic scripts reach expected preflight')
 
 
 def test_cli_release():
@@ -586,7 +605,7 @@ def test_cli_release():
         result = subprocess.run(['/bin/bash', script, '--dry-run'], env=override,
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode == 0 and str(home / 'different-bin' / NAME) in result.stdout
-        result = subprocess.run(['/bin/bash', script], env=env, capture_output=True, text=True, timeout=210)
+        result = subprocess.run(['/bin/bash'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=210)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
         assert binary.parent.stat().st_mode & 0o777 == 0o700
@@ -609,7 +628,7 @@ def test_streamed_release():
 
         def stream(script):
             return subprocess.run(['/bin/bash', '-s', '--', '--port', str(port)], input=script,
-                                  env=env, cwd=home, capture_output=True, timeout=210)
+                                  env=env, cwd=ROOT, capture_output=True, timeout=210)
 
         incomplete = stream(source[:-2])
         assert incomplete.returncode != 0 and not state.exists(), incomplete.stderr

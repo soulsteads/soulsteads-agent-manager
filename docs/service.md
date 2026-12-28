@@ -26,12 +26,7 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 ### Install
 
 ```bash
-(
-  installer=$(mktemp) || exit
-  trap 'rm -f -- "$installer"' EXIT
-  curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" &&
-    bash "$installer"
-)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 The script installs a checksum-pinned release and includes its license and dependency notices in the private installation directory.
@@ -56,7 +51,7 @@ For a release archive or Debian package, follow the [packaged install guide](pac
 
 An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured for the persistent service.
 
-For a container, SSH-only session or a local trial, use the first-install download block and change the last line to `bash "$installer" --prepare`. This installs the CLI and creates a private local configuration. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
+For a container, SSH-only session or a local trial, use the first-install command with `bash -s -- --prepare` instead of `bash`. This installs the CLI and creates a private local configuration. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
 
 On macOS, run the default service installer from Terminal in your logged-in desktop session. The `--prepare` option also works over SSH. To run the console elsewhere, use the [private SSH tunnel](#first-sign-in) from your browser's machine.
 

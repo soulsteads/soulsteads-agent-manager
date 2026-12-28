@@ -70,7 +70,7 @@ Agent inventory の **Overview**（概要）から、どのマシンが情報を
 **Bash** はチェックサムで固定されたリリースをインストールし、プライベートな Web コンソールを起動します。`sudo` は使わず、自分のユーザーで実行してください。[インストーラーを確認](install.sh) · [システム要件](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 表示されたアドレスを同じマシンのブラウザーで開き、画面の案内に従います：
@@ -86,7 +86,7 @@ Agent inventory の **Overview**（概要）から、どのマシンが情報を
 まだサービスを起動したくない場合は、**CLI のみをインストール**してください。Bash は Homebrew と同じ公開済み Manager リリースをダウンロードします。チェックアウトやコンパイラーは不要です：
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 必要に応じて、表示された PATH の設定に従ってください。Homebrew でもインストールできます：

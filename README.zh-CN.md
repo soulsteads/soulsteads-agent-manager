@@ -70,7 +70,7 @@ Agent Manager 为团队提供自托管的 Web 控制台，用于查看跨机器�
 **Bash** 安装经校验和锁定的版本并启动私有 Web 控制台。请使用自己的用户身份运行，不要使用 `sudo`。[查看安装脚本](install.sh) · [系统要求](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 在同一台机器上，用浏览器打开安装器打印的地址，并根据看到的提示操作：
@@ -86,7 +86,7 @@ Agent Manager 为团队提供自托管的 Web 控制台，用于查看跨机器�
 如果暂时不想启动服务，可以**只安装 CLI**。Bash 会下载与 Homebrew 相同的已发布 Manager 版本，无需克隆代码库或安装编译器：
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 如有需要，按打印的 PATH 提示操作。也可以使用 Homebrew 安装：

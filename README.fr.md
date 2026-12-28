@@ -70,7 +70,7 @@ Ouvrez un agent pour voir ses ressources enregistrées regroupées par machine. 
 **Bash** installe la version fixée par somme de contrôle et lance votre console web privée. Exécutez-le sous votre propre compte utilisateur, sans `sudo`. [Examiner l’installateur](install.sh) · [Configuration requise](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 Ouvrez l’adresse affichée dans un navigateur sur la même machine, puis suivez les instructions qui apparaissent :
@@ -86,7 +86,7 @@ Pour plus de détails, consultez [première connexion et accès distant](docs/se
 **Installez uniquement la CLI** si vous ne souhaitez pas encore démarrer de service. Bash télécharge la même version publiée de Manager que Homebrew, sans copie du dépôt ni compilateur :
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 Suivez les instructions PATH affichées si nécessaire. Vous pouvez aussi installer avec Homebrew :

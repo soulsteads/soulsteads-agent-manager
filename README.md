@@ -60,12 +60,7 @@ Open an agent to see its registered resources grouped by machine. This example s
 Install the checksum-pinned release and start a private local web console. Run this as your own user. [Inspect the installer](install.sh) · [System requirements](docs/service.md#first-install)
 
 ```bash
-(
-  installer=$(mktemp) || exit
-  trap 'rm -f -- "$installer"' EXIT
-  curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh -o "$installer" &&
-    bash "$installer"
-)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 Open the printed address in a browser on the same machine and follow the prompt you see:
@@ -83,12 +78,7 @@ For a local console in a container or without a desktop or systemd user session,
 **Install the CLI only** with the same published Manager release as Homebrew, without a checkout or compiler.
 
 ```bash
-(
-  installer=$(mktemp) || exit
-  trap 'rm -f -- "$installer"' EXIT
-  curl -qfsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh -o "$installer" &&
-    bash "$installer"
-)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 Follow the printed PATH instructions if needed. Or install with Homebrew:

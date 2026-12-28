@@ -70,7 +70,7 @@ Wenn dein Agent für Release Notes auf einem Laborrechner arbeitet, sein Chat un
 **Bash** installiert die per Prüfsumme festgelegte Version und startet deine private Webkonsole. Führe es unter deinem eigenen Benutzerkonto aus, nicht mit `sudo`. [Installationsskript prüfen](install.sh) · [Systemanforderungen](docs/service.md#first-install)
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
 Öffne die ausgegebene Adresse im Browser auf demselben Rechner und folge der sichtbaren Aufforderung:
@@ -86,7 +86,7 @@ Weitere Informationen findest du unter [Erste Anmeldung und Fernzugriff](docs/se
 **Installiere nur die CLI**, wenn du noch keinen Dienst starten möchtest. Bash lädt dieselbe veröffentlichte Manager-Version wie Homebrew herunter, ohne Checkout des Repositorys und ohne Compiler:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/scripts/install-release.sh | bash
 ```
 
 Folge bei Bedarf den ausgegebenen PATH-Anweisungen. Alternativ kannst du Homebrew verwenden:
