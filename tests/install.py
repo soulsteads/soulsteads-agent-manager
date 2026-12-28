@@ -526,29 +526,36 @@ cbba1a6d8fe5d639882e2cb04eddf26072b067778399db2633a97727f779c47b  soulsteads-age
 RELEASE_GLIBC = 'linux-x86_64 2.39\nlinux-aarch64 2.39\n'
 
 
-def fixture_release_metadata(home, *, archive=None, sums=RELEASE_SUMS, glibc=RELEASE_GLIBC):
+def fixture_release_metadata(home, *, archive=None, sums=RELEASE_SUMS, glibc=RELEASE_GLIBC,
+                             tag="v0.2.0", metadata=None):
     curl = home / 'curl'
     real_curl = shutil.which('curl')
     curl.write_text(f'#!{sys.executable}\n' + f"""
 import os, pathlib, shutil, sys
 args=sys.argv[1:]
 base='https://github.com/soulsteads/soulsteads-agent-manager'
+tag={tag!r}
+api='https://api.github.com/repos/soulsteads/soulsteads-agent-manager/releases/tags/'+tag
 urls=[arg for arg in args if arg.startswith(('http://', 'https://'))]
 assert len(urls)==1
 url=urls[0]
 if url.startswith('http://127.0.0.1:'):
     os.execv({real_curl!r}, [{real_curl!r}, *args])
 out=pathlib.Path(args[args.index('--output')+1])
-if url in (base+'/releases/latest', base+'/releases/tag/v0.2.0'):
+if url in (base+'/releases/latest', base+'/releases/tag/'+tag):
     assert '--head' in args
-    print('200\\t'+base+'/releases/tag/v0.2.0')
-elif url==base+'/releases/download/v0.2.0/SHA256SUMS':
+    print('200\\t'+base+'/releases/tag/'+tag)
+elif url==api and {metadata is not None!r}:
+    assert '--location' not in args
+    out.write_text({json.dumps(metadata)!r})
+    print('200\\t'+api)
+elif url==base+'/releases/download/'+tag+'/SHA256SUMS':
     out.write_text({sums!r})
     print('200\\thttps://release-assets.githubusercontent.com/fixture')
-elif url==base+'/releases/download/v0.2.0/GLIBC-MINIMUM':
+elif url==base+'/releases/download/'+tag+'/GLIBC-MINIMUM':
     out.write_text({glibc!r})
     print('200\\thttps://release-assets.githubusercontent.com/fixture')
-elif url.startswith(base+'/releases/download/v0.2.0/') and url.endswith('.tar.gz'):
+elif url.startswith(base+'/releases/download/'+tag+'/') and url.endswith('.tar.gz'):
     if {str(archive) if archive is not None else None!r} is None:
         out.write_bytes(b'not-the-release')
     else:
@@ -715,6 +722,43 @@ def test_cli_platform_and_option_scope():
             assert result.returncode != 0 and b'No release archive for this architecture' in result.stderr
             assert set(home.rglob('*')) == before
         print('PASS: CLI-only uses four selected target archives and rejects mixed options/unsupported source and release hosts before writes')
+
+
+def test_partial_manager_release_selection():
+    # Only a verified explicit prerelease can omit other architectures.
+    # Linux still needs ABI metadata for the selected release.
+    with tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp:
+        home = Path(tmp).resolve()
+        env = install_environment(home, 'Linux')
+        (home / 'uname').write_text('#!/bin/sh\ncase "$1" in -m) echo x86_64;; *) echo Linux;; esac\n')
+        scratch = home / 'scratch'
+        scratch.mkdir(mode=0o700)
+        env['TMPDIR'] = str(scratch)
+        env.pop('SOULSTEADS_BIN_DIR', None)
+        tag = 'v99.0.0'
+        selected = f'{NAME}-{tag}-linux-x86_64.tar.gz'
+        checksum = 'a' * 64
+        floor = hashlib.sha256(RELEASE_GLIBC.encode()).hexdigest()
+        source = (ROOT / 'install.sh').read_bytes()
+        for case in ('prerelease', 'default', 'stable', 'missing-floor', 'unverified-floor'):
+            rows = {selected: checksum}
+            if case != 'missing-floor':
+                rows['GLIBC-MINIMUM'] = floor
+            metadata = {"tag_name": tag, "draft": False, "prerelease": case != 'stable',
+                        "assets": [{"name": n, "state": "uploaded",
+                                    "digest": "sha256:" + ('b' * 64 if case == 'unverified-floor' and n == 'GLIBC-MINIMUM' else d)}
+                                   for n, d in rows.items()]}
+            fixture_release_metadata(home, tag=tag, metadata=metadata,
+                                     sums=''.join(f'{d}  {n}\n' for n, d in rows.items()))
+            before = set(home.rglob('*'))
+            opts = [] if case == 'default' else ['--version', tag]
+            result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only', *opts, '--dry-run'],
+                                    input=source, env=env, cwd=home, capture_output=True, timeout=15)
+            assert (result.returncode == 0) == (case == 'prerelease'), result
+            assert set(home.rglob('*')) == before
+            if case == 'prerelease':
+                assert checksum.encode() in result.stdout
+        print('PASS: partial prerelease retains exact Linux ABI metadata gate')
 
 
 def test_dynamic_manager_release_refusals():
@@ -1025,6 +1069,7 @@ if __name__ == '__main__':
         test_cli_release()
         test_cli_platform_and_option_scope()
         test_dynamic_manager_release_refusals()
+        test_partial_manager_release_selection()
         test_streamed_release()
         test_downloaded_prepared_release()
         sys.exit()

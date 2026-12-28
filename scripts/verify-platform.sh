@@ -68,22 +68,22 @@ PYLEGAL
 
 
 # Separately reviewed standalone installer source fragments; runtime Gitlink
-# remains independent. Canonical Platform main 3e17c0f9440ac65643f5184431249c865fe5781a,
-# source bundle manifest SHA-256 435a446300086e3c74dff19b94cedf01ba14d19d6f3e67b17102b3a5480a1084.
+# remains independent. Canonical Platform main 147755eab640fb8271acab05cb8f6dd97f81062c,
+# source bundle manifest SHA-256 80cca0929f6921a50e71035b0cfa303f4763a0af0ffc0e746ff6a1410131bd85.
 # Root script is self-contained; do not duplicate the fragment files in this repo.
-printf '%s  %s\n' '980457715d69ad006dd6812ed5a35488a72e1bf936c96d57b6300366376f4a6c' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' '2a5d8d89f8dfbf3d7f37d441fe31a7710c370f0293167b2d2d82097fb5638224' 'install.sh' | shasum -a 256 -c -
 python3 -B - <<'PYINSTALLER'
 from pathlib import Path
 import hashlib
 
 fragments = {
-    "installer-release-resolver": "397090eecea873aa552eb1f0c505f315200abd9211460a309a626cdab20faee5",
+    "installer-release-resolver": "e2fb825473d2aad142f7e9c5cc386e8053cc7bba67ad2c8e7e69ee51d98be7e1",
     "source-checkout": "16c459a6d99ca6c982c7a61403f3f0560c1cb3d1be1cb4a9e78d374a55908e23",
     "version-probe": "25514fcb07bd179250a6e68570b0383418bc8e07790178b83b2e3afc4e8bf243",
 }
 script = Path("install.sh").read_bytes()
 for marker, expected in fragments.items():
-    begin = f"# BEGIN exact Platform {marker} (3e17c0f9)\n".encode()
+    begin = f"# BEGIN exact Platform {marker} (147755ea)\n".encode()
     end = f"# END exact Platform {marker}\n".encode()
     if script.count(begin) != 1 or script.count(end) != 1:
         raise SystemExit("installer source marker missing or repeated")

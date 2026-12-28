@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # First installation only. Keep the call at EOF so incomplete downloads cannot start setup.
-# BEGIN exact Platform installer-release-resolver (3e17c0f9)
+# BEGIN exact Platform installer-release-resolver (147755ea)
 # SPDX-License-Identifier: Apache-2.0
 # The published release is the authority for dynamic installs. No user-supplied
 # host, metadata endpoint, shell interpolation, arbitrary asset, or fallback.
 resolve_tag() {
   local endpoint response effective code
+  explicit_release_tag=${version:-}
   if [[ -n $version ]]; then
     endpoint="$base/releases/tag/$version"
   else
@@ -40,13 +41,40 @@ fetch() {
   [[ $(wc -c < "$output" | tr -d ' ') -le $limit ]] || die 'Release download exceeds the approved size.'
 }
 
+# Only an explicitly selected, officially published prerelease can have an
+# incomplete matrix. The public API is authoritative for channel and the
+# selected asset's uploaded digest; an older stable tag is not a prerelease.
+verify_partial_prerelease() {
+  local metadata="$1.release.json" endpoint response
+  [[ -n ${explicit_release_tag:-} && $explicit_release_tag == "$tag" ]] || die 'SHA256SUMS is missing the required release payloads.'
+  command -v jq >/dev/null || die 'An incomplete prerelease requires jq to verify official GitHub metadata. Install jq or wait for the complete release.'
+  [[ $base =~ ^https://github\.com/soulsteads/[a-z0-9-]+$ ]] || die 'Unexpected official release repository.'
+  endpoint="https://api.github.com/repos/${base#https://github.com/}/releases/tags/$tag"
+  # Do not redirect, authenticate, or parse metadata using text patterns.
+  response=$(curl -q --fail --silent --show-error --proto '=https' \
+    --connect-timeout 15 --max-time 30 --max-filesize 1048576 \
+    --header 'Accept: application/vnd.github+json' --output "$metadata" \
+    --write-out '%{http_code}\t%{url_effective}' "$endpoint") \
+    || die 'Could not verify official prerelease metadata.'
+  [[ $response == 200$'\t'"$endpoint" && $(wc -c < "$metadata" | tr -d ' ') -le 1048576 ]] \
+    || die 'Unexpected official prerelease metadata response.'
+  jq -e -s --arg tag "$tag" --arg asset "$asset" --arg digest "sha256:$digest" '
+    length == 1 and (.[0] |
+      type == "object" and .tag_name == $tag and .draft == false and .prerelease == true
+      and (.assets | type == "array" and
+        ([.[] | select(.name == $asset)] | length == 1 and
+          .[0].state == "uploaded" and .[0].digest == $digest)))
+  ' "$metadata" >/dev/null 2>&1 || die 'Incomplete release is not a verified published prerelease with the selected asset.'
+}
+
 verify_checksum_manifest() {
   local manifest=$1 row name sum count=0 seen=$'\n'
   local pattern='^([a-f0-9]{64})  ([A-Za-z0-9_+.-]+)$'
   digest=
   # Product adapter supplies exact full payload names (never globs or guesses).
-  # Reject malformed lines, duplicates, unknown names, omitted payloads,
-  # incomplete final lines and a missing selected digest.
+  # Reject malformed lines, duplicates, unknown names, incomplete final
+  # lines and a missing selected digest. Only verified explicit prereleases
+  # may omit other payloads.
   while true; do
     row=
     if ! IFS= read -r row; then
@@ -61,11 +89,17 @@ verify_checksum_manifest() {
     count=$((count+1))
     if [[ $name == "$asset" ]]; then digest=$sum; fi
   done < "$manifest"
-  [[ $count == "$expected_count" && -n $digest ]] || die 'SHA256SUMS is missing the required release payloads.'
+  [[ -n $digest && $count -le $expected_count ]] || die 'SHA256SUMS is missing the required release payloads.'
+  if [[ -n ${required_manifest_name:-} ]]; then
+    [[ $seen == *$'\n'"$required_manifest_name"$'\n'* ]] || die 'SHA256SUMS is missing a required product metadata payload.'
+  fi
+  if [[ $count != "$expected_count" ]]; then
+    verify_partial_prerelease "$manifest"
+  fi
 }
 # END exact Platform installer-release-resolver
 
-# BEGIN exact Platform version-probe (3e17c0f9)
+# BEGIN exact Platform version-probe (147755ea)
 # SPDX-License-Identifier: Apache-2.0
 # Private staged executable probe. identity is a fixed reviewed adapter
 # literal. No publication or product initialization; caller owns diagnostics.
@@ -104,7 +138,7 @@ probe_version() {
 }
 # END exact Platform version-probe
 
-# BEGIN exact Platform source-checkout (3e17c0f9)
+# BEGIN exact Platform source-checkout (147755ea)
 # SPDX-License-Identifier: Apache-2.0
 # Source acquisition only. A generated product installer supplies fixed base,
 # source_verify, private work, die and require. The caller owns its lock,
@@ -335,7 +369,8 @@ Usage: bash install.sh --cli-only [--version vX.Y.Z | --source] [--dry-run]
        bash install.sh [--prepare] [--reuse-state] [--require-setup-code] [--port PORT] [--release | --version vX.Y.Z | --source | --binary /absolute/path/to/soulsteads-agent-manager]
 
 Install the latest stable official release or select an exact numeric published
-tag with --version. Use --release as the explicit latest-stable alias,
+tag with --version. An incomplete explicit prerelease requires jq.
+Use --release as the explicit latest-stable alias,
 --source to clone and build exact official main, or --binary to copy a trusted
 executable. A saved script never builds the caller’s checkout.
 Use --cli-only to install the selected published executable without configuration
@@ -694,7 +729,7 @@ while [[ $# -gt 0 ]]; do
         --help|-h)
             [[ $# -eq 1 && $dry_run == 0 && -z $requested_version && $source_mode == 0 ]] || die 'Use --help by itself.'
             printf '%s\n' 'Usage: bash install.sh --cli-only [--version vX.Y.Z | --source] [--dry-run]' \
-                'Install the latest stable or exact published CLI, or build official main. Does not configure or start the product.'
+                'Install the latest stable or exact published CLI, or build official main. An incomplete explicit prerelease requires jq. Does not configure or start the product.'
             exit 0;;
         *) die 'Unknown arguments. See --help.';;
     esac

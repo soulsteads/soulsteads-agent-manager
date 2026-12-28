@@ -71,6 +71,8 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 
 To select an exact released version or build official main, see [installation modes](docs/service.md#choose-what-to-install).
 
+To install an explicitly selected prerelease before all platforms are published, use `--version vX.Y.Z` with `jq` installed. The selected archive must be available and checksum-verified; the default stable installer still requires a complete release.
+
 Open the printed address in a browser on the same machine and follow the prompt you see:
 
 - **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of release v0.2.0.
