@@ -354,7 +354,14 @@ fn requirements(text: &str) -> Result<()> {
             .context("requirements must contain only exact hashed wheel dependencies")?;
         let (name, version) = pair;
         let base = name;
-        let normalized = base.to_ascii_lowercase().replace(['_', '.'], "-");
+        // Python distribution names use PEP 503 normalization, including a
+        // run of separators. Use the same identity as the offline resolver.
+        let normalized = base
+            .split(['-', '_', '.'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-")
+            .to_ascii_lowercase();
         ensure!(
             !base.is_empty()
                 && base

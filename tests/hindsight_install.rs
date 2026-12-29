@@ -258,3 +258,25 @@ fn rejects_remote_or_unhashed_requirements_and_unsafe_settings_source() {
     assert!(String::from_utf8_lossy(&denied.stderr).contains("private"));
     assert!(!host.path(".soulsteads").exists());
 }
+
+#[test]
+fn requirements_reject_equivalent_distribution_names() {
+    let host = Host::new();
+    let req = host.path("bundle/requirements.txt");
+    let original = fs::read_to_string(&req).unwrap();
+    for aliases in [
+        format!(
+            "review-fixture==1.0 --hash=sha256:{WHEEL_HASH}\nreview__fixture==1.0 --hash=sha256:{WHEEL_HASH}\n"
+        ),
+        format!("hindsight--api-slim==1.4.1 --hash=sha256:{WHEEL_HASH}\n"),
+        format!("python..dotenv==1.2.5 --hash=sha256:{DOTENV_HASH}\n"),
+    ] {
+        private(&req, &(original.clone() + &aliases), 0o600);
+        let denied = host.install(&[]);
+        assert!(!denied.status.success());
+        assert!(!host.path(".soulsteads").exists());
+        assert!(!host.path("config/systemd").exists());
+    }
+    private(&req, &original, 0o600);
+    assert_eq!(json(host.install(&[]))["status"], "preview");
+}
