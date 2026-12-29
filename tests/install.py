@@ -101,6 +101,44 @@ def install_environment(home, platform):
     return env
 
 
+def assert_desktop_hint(binary, platform, stdout, port=None):
+    help_text = subprocess.check_output([binary, '--help'], text=True)
+    quoted = subprocess.check_output(['/bin/bash', '-c', 'printf "%q" "$1"', '_', str(binary)], text=True)
+    command = quoted + ' app' + (f' --port {port}' if port is not None else '')
+    if 'Desktop mode: integrated' in help_text.splitlines():
+        assert f'Native desktop command: {command}' in stdout
+    elif 'Desktop mode: headless' in help_text.splitlines():
+        assert 'Native desktop is not included in this headless build; use the browser.' in stdout
+        assert command not in stdout
+    elif 'Desktop mode: unsupported' in help_text.splitlines() or platform != 'Linux':
+        assert 'Native desktop is not available on this installed platform; use the browser.' in stdout
+        assert command not in stdout
+    elif any(line.lstrip().startswith('app ') and line.lstrip()[4:].lstrip().startswith('Open ') for line in help_text.splitlines()):
+        assert f'Desktop command (older separate Linux desktop app required): {command}' in stdout
+    else:
+        assert 'Desktop command is not available in this installed build; use the browser.' in stdout
+        assert command not in stdout
+
+
+def test_desktop_hint_renderer():
+    # Test pure output branches without synthetic installed executables.
+    text = (ROOT / 'install.sh').read_text()
+    renderer = text.split('# BEGIN MANAGER DESKTOP GUIDANCE\n', 1)[1].split('# END MANAGER DESKTOP GUIDANCE', 1)[0]
+    binary = '/tmp/Manager QA/soulsteads-agent-manager'
+    fixtures = (
+        ('Linux', 'Desktop mode: integrated', 'Native desktop command: /tmp/Manager\\ QA/soulsteads-agent-manager app --port 8411'),
+        ('Linux', 'Desktop mode: headless', 'Native desktop is not included in this headless build; use the browser.'),
+        ('Darwin', 'Desktop mode: unsupported', 'Native desktop is not available on this installed platform; use the browser.'),
+        ('Linux', '  app  Open the optional desktop', 'Desktop command (older separate Linux desktop app required): /tmp/Manager\\ QA/soulsteads-agent-manager app --port 8411'),
+        ('Darwin', '  app  Open the optional desktop', 'Native desktop is not available on this installed platform; use the browser.'),
+        ('Linux', 'Usage: command', 'Desktop command is not available in this installed build; use the browser.'),
+    )
+    for platform, help_text, expected in fixtures:
+        actual = subprocess.check_output(['/bin/bash', '-c', renderer + '\nmanager_desktop_hint_from_help "$@"', '_', binary, platform, '8411', help_text], text=True)
+        assert actual.strip() == expected, actual
+    print('PASS: native, headless, unsupported, legacy and absent desktop capability guidance')
+
+
 def test_install(platform, require_code=False):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
@@ -145,8 +183,8 @@ def test_install(platform, require_code=False):
             assert state.stat().st_mode & 0o777 == 0o700
             installed = home / '.soulsteads/bin' / NAME
             assert installed.read_bytes() == BINARY.read_bytes()
-            assert f'{installed} app --port {port}' in result.stdout
-            assert f'Browser URL: {url}/' in result.stdout
+            assert_desktop_hint(installed, platform, result.stdout, port)
+            assert f'Browser URL (verified listening): {url}/' in result.stdout
             assert 'verified listening' in result.stdout
             assert installed.parent.stat().st_mode & 0o777 == 0o700
             assert not (state / 'bin').exists()
@@ -678,7 +716,7 @@ def test_cli_release():
         result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only', '--version', 'v0.2.0'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=400)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
-        assert f'{binary} app' in result.stdout
+        assert_desktop_hint(binary, host_platform.system(), result.stdout)
         assert 'Default browser URL once configured and started: http://127.0.0.1:7810/' in result.stdout
         assert 'Nothing was configured or started.' in result.stdout and 'verified listening' not in result.stdout
         assert '--prepare --binary' in result.stdout
@@ -1058,8 +1096,8 @@ def test_reattach_existing():
         first = subprocess.run(args, env=env, cwd=home, capture_output=True, text=True, timeout=30)
         assert first.returncode == 0, first.stderr
         assert 'Service not started.' in first.stdout and 'verified listening' not in first.stdout
-        assert f"{home / '.soulsteads/bin' / NAME} app --port {port}" in first.stdout
-        assert f'Browser URL: http://127.0.0.1:{port}/' in first.stdout
+        assert_desktop_hint(home / '.soulsteads/bin' / NAME, 'Linux', first.stdout, port)
+        assert f'Browser URL once started: http://127.0.0.1:{port}/' in first.stdout
         state = home / '.soulsteads/manager'
         before = {p.name:p.read_bytes() for p in state.iterdir() if p.is_file()}
         retry = subprocess.run(args + ['--reuse-state'], env=env, cwd=home, capture_output=True, text=True, timeout=30)
@@ -1072,6 +1110,7 @@ def test_reattach_existing():
 
 
 if __name__ == '__main__':
+    test_desktop_hint_renderer()
     if sys.argv[1:] == ['--streamed-release']:
         test_no_login_session()
         test_shared_bin_conflict()

@@ -41,21 +41,89 @@ def nodes(node):
             yield from nodes(child)
 
 
-def find(text, roles=None):
-    return next((node for node in nodes(Atspi.get_desktop(0))
-                 if node.get_name() == text
-                 and (roles is None or node.get_role() in roles)
-                 and node.get_state_set().contains(Atspi.StateType.SHOWING)), None)
+def process_tree(pid):
+    owned = {pid}
+    pending = [pid]
+    while pending:
+        current = pending.pop()
+        for listing in Path("/proc", str(current), "task").glob("*/children"):
+            try:
+                children = [int(item) for item in listing.read_text().split()]
+            except FileNotFoundError:
+                continue
+            for descendant in children:
+                if descendant not in owned:
+                    owned.add(descendant)
+                    pending.append(descendant)
+    return owned
 
 
-def fill(name, value):
-    node = wait(lambda: find(name, (Atspi.Role.ENTRY, Atspi.Role.TEXT, Atspi.Role.PASSWORD_TEXT)), name)
+def find(pid, text, roles=None):
+    owned = process_tree(pid)
+    desktop = Atspi.get_desktop(0)
+    for index in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(index)
+        if app is None or app.get_process_id() not in owned:
+            continue
+        for node in nodes(app):
+            if (node.get_name() == text and (roles is None or node.get_role() in roles)
+                    and node.get_state_set().contains(Atspi.StateType.SHOWING)):
+                return node
+    return None
+
+
+def fill(pid, name, value):
+    node = wait(lambda: find(pid, name, (Atspi.Role.ENTRY, Atspi.Role.TEXT, Atspi.Role.PASSWORD_TEXT)), name)
     assert Atspi.EditableText.set_text_contents(node, value)
 
 
-def click(name, roles):
-    node = wait(lambda: find(name, roles), name)
+def click(pid, name, roles):
+    node = wait(lambda: find(pid, name, roles), name)
     assert Atspi.Action.do_action(node, 0)
+
+
+def measure(pid):
+    # Sum resident memory of this GUI and its own WebKit descendants; the
+    # unrelated X server, test runner and already running service are excluded.
+    totals = {"Rss": 0, "Pss": 0}
+    measured = set()
+    owned = process_tree(pid)
+    unknown = set()
+    for candidate in owned:
+        try:
+            lines = Path("/proc", str(candidate), "smaps_rollup").read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            unknown.add(candidate)
+            continue
+        values = {key: int(rest.split()[0]) for line in lines
+                  for key, _, rest in [line.partition(":")] if key in totals}
+        assert set(values) == set(totals)
+        for key, value in values.items():
+            totals[key] += value
+        measured.add(candidate)
+    assert pid in measured and len(measured) >= 2 and totals["Pss"] > 0
+    scope = "complete observed process tree" if not unknown else "partial; some processes unavailable"
+    print(f"Idle native GUI process tree ({scope}; measured {len(measured)}/{len(owned)}, unknown {len(unknown)}): RSS {totals['Rss']} KiB, PSS {totals['Pss']} KiB; service and X server excluded", flush=True)
+
+
+def close_window(proc, env, title):
+    def window_id():
+        result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(proc.pid)], env=env, capture_output=True, text=True)
+        ids = []
+        for item in result.stdout.splitlines():
+            name = subprocess.run(["xdotool", "getwindowname", item], env=env, capture_output=True, text=True)
+            if name.returncode == 0 and name.stdout.strip() == title:
+                ids.append(item)
+        return ids[0] if len(ids) == 1 else None
+    window = wait(window_id, "owned native window")
+    subprocess.run(["xdotool", "windowactivate", "--sync", window], env=env, check=True, timeout=6)
+    subprocess.run(["xdotool", "key", "alt+F4"], env=env, check=True, timeout=6)
+    assert proc.wait(timeout=15) == 0, "native close did not exit normally"
+
+
+def window_manager_ready(env):
+    result = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=env, capture_output=True, text=True)
+    return result.returncode == 0 and "window id #" in result.stdout
 
 
 @contextmanager
@@ -99,6 +167,8 @@ def qualify(headless, native):
         state = home / ".soulsteads/manager"
         assert not state.exists()
         assert subprocess.check_output([headless, "--version"], env=env) == subprocess.check_output([native, "--version"], env=env)
+        assert "Desktop mode: headless" in subprocess.check_output([headless, "--help"], env=headless_env, text=True).splitlines()
+        assert "Desktop mode: integrated" in subprocess.check_output([native, "--help"], env=headless_env, text=True).splitlines()
         # Real supported preparation from the actual native build; no service
         # registration or user-session changes. No enrollment proof is logged.
         with socket.socket() as available:
@@ -107,6 +177,9 @@ def qualify(headless, native):
         result = subprocess.run(["/bin/bash", ROOT / "install.sh", "--prepare", "--binary", native, "--port", str(port)],
                                 cwd=home, env=env, capture_output=True, timeout=45)
         assert result.returncode == 0 and b"Service not started." in result.stdout
+        assert b"Native desktop command:" in result.stdout
+        assert f"Browser URL once started: http://127.0.0.1:{port}/".encode() in result.stdout
+        assert b"verified listening" not in result.stdout
         installed = legacy.parent / native.name
         assert installed.is_file()
         assert hashlib.sha256(installed.read_bytes()).digest() == hashlib.sha256(native.read_bytes()).digest()
@@ -127,39 +200,52 @@ def qualify(headless, native):
             except urllib.error.HTTPError as error:
                 return error.code == 401
             return False
-        with child(installed, ["serve", str(state), "--port", str(port)], env, root / "serve.log", home) as server:
-            wait(responding, "actual private Manager listener")
-            assert unauthenticated()
-            # Use saved Manager port and pending exact private setup, not an
-            # alternate browser, separately installed helper or test-only route.
-            with child(installed, ["app"], env, root / "app.log", home) as window:
-                wait(lambda: find("Create account", (Atspi.Role.PUSH_BUTTON,)), "native private owner form")
-                assert Path(f"/proc/{window.pid}/exe").resolve() == installed.resolve()
-                assert Path(f"/proc/{server.pid}/exe").resolve() == installed.resolve()
-                assert not marker.exists()
-                password = "Disposable fixture " + secrets.token_hex(12)
-                fill("Username", "fixture-owner")
-                fill("Password", password)
-                click("Create account", (Atspi.Role.PUSH_BUTTON,))
-                wait(lambda: find("Account created"), "native synthetic owner enrollment")
-                owner = state / "owner-account.json"
-                assert owner.is_file() and owner.stat().st_mode & 0o077 == 0
-                assert json.loads(owner.read_text())["hash"].startswith("$argon2id$")
-                assert password not in owner.read_text()
-                click("Sign in", (Atspi.Role.LINK,))
-                wait(lambda: find("Sign in", (Atspi.Role.PUSH_BUTTON,)), "actual Manager sign-in")
-                fill("Username", "fixture-owner")
-                fill("Password", password)
-                click("Sign in", (Atspi.Role.PUSH_BUTTON,))
-                wait(lambda: find("Sign out", (Atspi.Role.PUSH_BUTTON,)), "actual Manager owner console")
-                rss = next(line for line in Path(f"/proc/{window.pid}/status").read_text().splitlines() if line.startswith("VmRSS:"))
-                print("Measured native GUI process", rss, flush=True)
-                click("Sign out", (Atspi.Role.PUSH_BUTTON,))
-                wait(lambda: find("Sign in", (Atspi.Role.PUSH_BUTTON,)), "owner sign-out")
+        with child(Path("/usr/bin/openbox"), ["--sm-disable"], env, root / "window-manager.log", home):
+            wait(lambda: window_manager_ready(env), "isolated native window manager")
+            with child(installed, ["serve", str(state), "--port", str(port)], headless_env, root / "serve.log", home) as server:
+                wait(responding, "actual private Manager listener")
                 assert unauthenticated()
-            assert server.poll() is None and responding()
-            assert not marker.exists()
-            print("Native Manager enrolled and signed in/out one disposable owner in the same executable; terminating GUI left the original private service running.", flush=True)
+                # Use saved Manager port and pending exact private setup, not an
+                # alternate browser, separately installed helper or test-only route.
+                with child(installed, ["app"], env, root / "app.log", home) as window:
+                    wait(lambda: find(window.pid, "Create account", (Atspi.Role.PUSH_BUTTON,)), "native private owner form")
+                    assert Path(f"/proc/{window.pid}/exe").resolve() == installed.resolve()
+                    assert Path(f"/proc/{server.pid}/exe").resolve() == installed.resolve()
+                    assert not marker.exists()
+                    password = "Disposable fixture " + secrets.token_hex(12)
+                    fill(window.pid, "Username", "fixture-owner")
+                    fill(window.pid, "Password", password)
+                    click(window.pid, "Create account", (Atspi.Role.PUSH_BUTTON,))
+                    wait(lambda: find(window.pid, "Account created"), "native synthetic owner enrollment")
+                    owner = state / "owner-account.json"
+                    assert owner.is_file() and owner.stat().st_mode & 0o077 == 0
+                    assert json.loads(owner.read_text())["hash"].startswith("$argon2id$")
+                    assert password not in owner.read_text()
+                    click(window.pid, "Sign in", (Atspi.Role.LINK,))
+                    wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "actual Manager sign-in")
+                    fill(window.pid, "Username", "fixture-owner")
+                    fill(window.pid, "Password", password)
+                    click(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,))
+                    wait(lambda: find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,)), "actual Manager owner console")
+                    time.sleep(3)
+                    measure(window.pid)
+                    close_window(window, env, "Soulsteads Manager")
+                assert server.poll() is None and responding()
+                with child(installed, ["app"], env, root / "reopen.log", home) as window:
+                    # Manager deliberately retains its owner token in sessionStorage,
+                    # not across closed consoles; reauthenticate the durable account.
+                    wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "returning native sign-in")
+                    fill(window.pid, "Username", "fixture-owner")
+                    fill(window.pid, "Password", password)
+                    click(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,))
+                    wait(lambda: find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,)), "returning owner console")
+                    click(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,))
+                    wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "owner sign-out")
+                    assert unauthenticated()
+                    close_window(window, env, "Soulsteads Manager")
+                assert server.poll() is None and responding()
+                assert not marker.exists()
+                print("Native Manager enrolled and signed in/out one disposable owner, closed normally, reopened and reauthenticated; the original private service remained running.", flush=True)
 
 
 if __name__ == "__main__":

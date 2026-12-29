@@ -41,7 +41,6 @@ mod manager_preferences;
 #[allow(dead_code)]
 #[path = "../vendor/soulsteads-platform/messaging_settings.rs"]
 mod messaging_settings;
-#[cfg(target_os = "linux")]
 mod desktop_dispatch;
 #[cfg(target_os = "linux")]
 mod manager_app;
@@ -102,7 +101,7 @@ use clap::{Parser, Subcommand};
 use std::{io::Read, path::PathBuf};
 
 #[derive(Parser)]
-#[command(version)]
+#[command(version, after_help = desktop_dispatch::HELP_FOOTER)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

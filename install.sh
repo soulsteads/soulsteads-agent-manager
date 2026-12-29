@@ -358,6 +358,32 @@ manager_source_artifact() {
 }
 
 
+# Product-owned UI guidance; read only the trusted installed CLI's top-level help.
+# BEGIN MANAGER DESKTOP GUIDANCE
+manager_desktop_hint_from_help() {
+    local binary=$1 platform=$2 port=$3 help=$4 command
+    printf -v command '%q app' "$binary"
+    if [[ -n $port ]]; then command="$command --port $port"; fi
+    if grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
+        printf 'Native desktop command: %s\n' "$command"
+    elif grep -Fxq 'Desktop mode: headless' <<< "$help"; then
+        printf '%s\n' 'Native desktop is not included in this headless build; use the browser.'
+    elif grep -Fxq 'Desktop mode: unsupported' <<< "$help" || [[ $platform != Linux ]]; then
+        printf '%s\n' 'Native desktop is not available on this installed platform; use the browser.'
+    elif grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
+        printf 'Desktop command (older separate Linux desktop app required): %s\n' "$command"
+    else
+        printf '%s\n' 'Desktop command is not available in this installed build; use the browser.'
+    fi
+}
+# END MANAGER DESKTOP GUIDANCE
+manager_desktop_hint() {
+    local binary=$1 platform=$2 port=$3 help
+    help=$("$binary" --help 2>/dev/null) || help=
+    manager_desktop_hint_from_help "$binary" "$platform" "$port" "$help"
+}
+
+
 install_manager() (
     set -euo pipefail
     umask 077
@@ -628,12 +654,12 @@ HELP
         esac
     }
     print_launch_hints() {
-        if "$exe" app --help >/dev/null 2>&1; then
-            printf 'Desktop command or browser guidance (Linux; older releases may need a separate app): %q app --port %s\n' "$exe" "$port"
+        manager_desktop_hint "$exe" "$platform" "$port"
+        if [[ $prepare == 1 ]]; then
+            printf 'Browser URL once started: %s/\n' "$url"
         else
-            printf 'Desktop command is not available in this build: %q app\n' "$exe"
+            printf 'Browser URL (verified listening): %s/\n' "$url"
         fi
-        printf 'Browser URL: %s/\n' "$url"
     }
     if [[ $prepare == 1 ]]; then
         printf 'Prepared %s\nService not started. To start Manager in this terminal, run:\n  %q serve %q --port %s\n' "$state" "$exe" "$state" "$port"
@@ -875,11 +901,7 @@ case ":$PATH:" in
   *) printf 'Use short command names in this terminal: export PATH=%q:"$PATH"\n' "$bin_dir";;
 esac
 printf 'Nothing was configured or started.\n'
-if "$bin_dir/$name" app --help >/dev/null 2>&1; then
-    printf 'Desktop command or browser guidance (Linux; older releases may need a separate app): %q app\n' "$bin_dir/$name"
-else
-    printf 'Desktop command is not available in this build: %q app\n' "$bin_dir/$name"
-fi
+manager_desktop_hint "$bin_dir/$name" "$(uname -s)" ""
 printf 'Default browser URL once configured and started: http://127.0.0.1:7810/\n'
 printf 'Prepare a fresh local console without starting it:\n  curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --prepare --binary %q\n' "$bin_dir/$name"
 printf 'For an existing configuration, see the recovery steps: %s\n' "${setup:-https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md}"

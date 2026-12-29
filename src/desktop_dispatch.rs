@@ -1,7 +1,15 @@
 //! Ordinary headless Manager: local browser guidance only, never launch a helper.
+#[cfg(target_os = "linux")]
 use anyhow::Result;
+#[cfg(target_os = "linux")]
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+pub(crate) const HELP_FOOTER: &str = "Desktop mode: headless";
+#[cfg(not(target_os = "linux"))]
+pub(crate) const HELP_FOOTER: &str = "Desktop mode: unsupported";
+
+#[cfg(target_os = "linux")]
 pub(crate) fn launch(port: u16, setup: Option<&Path>, root: &Path) -> Result<()> {
     println!("Open http://127.0.0.1:{port}/ in your browser.");
     if let Some(path) = setup {
