@@ -71,7 +71,7 @@ PYLEGAL
 # remains independent. Canonical Platform main 147755eab640fb8271acab05cb8f6dd97f81062c,
 # source bundle manifest SHA-256 80cca0929f6921a50e71035b0cfa303f4763a0af0ffc0e746ff6a1410131bd85.
 # Root script is self-contained; do not duplicate the fragment files in this repo.
-printf '%s  %s\n' '36e124b1e3d899f266d1ccef3fc56e394e69548a257358ac55155c4f753655a9' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' '3172f581ed884b96a05f3e456bb8d28766ec850061aab3cf392b2868353a69ed' 'install.sh' | shasum -a 256 -c -
 python3 -B - <<'PYINSTALLER'
 from pathlib import Path
 import hashlib

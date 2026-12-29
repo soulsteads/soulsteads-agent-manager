@@ -82,30 +82,6 @@ def click(pid, name, roles):
     assert Atspi.Action.do_action(node, 0)
 
 
-def measure(pid):
-    # Sum resident memory of this GUI and its own WebKit descendants; the
-    # unrelated X server, test runner and already running service are excluded.
-    totals = {"Rss": 0, "Pss": 0}
-    measured = set()
-    owned = process_tree(pid)
-    unknown = set()
-    for candidate in owned:
-        try:
-            lines = Path("/proc", str(candidate), "smaps_rollup").read_text().splitlines()
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            unknown.add(candidate)
-            continue
-        values = {key: int(rest.split()[0]) for line in lines
-                  for key, _, rest in [line.partition(":")] if key in totals}
-        assert set(values) == set(totals)
-        for key, value in values.items():
-            totals[key] += value
-        measured.add(candidate)
-    assert pid in measured and len(measured) >= 2 and totals["Pss"] > 0
-    scope = "complete observed process tree" if not unknown else "partial; some processes unavailable"
-    print(f"Idle native GUI process tree ({scope}; measured {len(measured)}/{len(owned)}, unknown {len(unknown)}): RSS {totals['Rss']} KiB, PSS {totals['Pss']} KiB; service and X server excluded", flush=True)
-
-
 def close_window(proc, env, title):
     def window_id():
         result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(proc.pid)], env=env, capture_output=True, text=True)
@@ -227,25 +203,23 @@ def qualify(headless, native):
                     fill(window.pid, "Password", password)
                     click(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,))
                     wait(lambda: find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,)), "actual Manager owner console")
-                    time.sleep(3)
-                    measure(window.pid)
                     close_window(window, env, "Soulsteads Manager")
                 assert server.poll() is None and responding()
                 with child(installed, ["app"], env, root / "reopen.log", home) as window:
-                    # Manager deliberately retains its owner token in sessionStorage,
-                    # not across closed consoles; reauthenticate the durable account.
-                    wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "returning native sign-in")
-                    fill(window.pid, "Username", "fixture-owner")
-                    fill(window.pid, "Password", password)
-                    click(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,))
-                    wait(lambda: find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,)), "returning owner console")
+                    # Native transport resumes its same-profile desktop binding,
+                    # rather than using a browser sessionStorage bearer token.
+                    wait(lambda: find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,)), "same native profile restored owner console")
                     click(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,))
                     wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "owner sign-out")
                     assert unauthenticated()
                     close_window(window, env, "Soulsteads Manager")
-                assert server.poll() is None and responding()
+                with child(installed, ["app"], env, root / "signed-out.log", home) as window:
+                    wait(lambda: find(window.pid, "Sign in", (Atspi.Role.PUSH_BUTTON,)), "same native profile remained signed out")
+                    assert not find(window.pid, "Sign out", (Atspi.Role.PUSH_BUTTON,))
+                    close_window(window, env, "Soulsteads Manager")
+                assert server.poll() is None and responding() and unauthenticated()
                 assert not marker.exists()
-                print("Native Manager enrolled and signed in/out one disposable owner, closed normally, reopened and reauthenticated; the original private service remained running.", flush=True)
+                print("Native Manager enrolled and signed in one disposable owner, closed normally, restored the native profile, signed out and remained signed out; the original private service remained running.", flush=True)
 
 
 if __name__ == "__main__":

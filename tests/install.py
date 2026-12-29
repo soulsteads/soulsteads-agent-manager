@@ -105,7 +105,11 @@ def assert_desktop_hint(binary, platform, stdout, port=None):
     help_text = subprocess.check_output([binary, '--help'], text=True)
     quoted = subprocess.check_output(['/bin/bash', '-c', 'printf "%q" "$1"', '_', str(binary)], text=True)
     command = quoted + ' app' + (f' --port {port}' if port is not None else '')
-    if 'Desktop mode: integrated' in help_text.splitlines():
+    modes = [line for line in help_text.splitlines() if line.startswith('Desktop mode:')]
+    if len(modes) > 1:
+        assert 'Desktop capability is ambiguous in this installed build; use the browser.' in stdout
+        assert command not in stdout
+    elif 'Desktop mode: integrated' in modes:
         assert f'Native desktop command: {command}' in stdout
     elif 'Desktop mode: headless' in help_text.splitlines():
         assert 'Native desktop is not included in this headless build; use the browser.' in stdout
@@ -113,7 +117,7 @@ def assert_desktop_hint(binary, platform, stdout, port=None):
     elif 'Desktop mode: unsupported' in help_text.splitlines() or platform != 'Linux':
         assert 'Native desktop is not available on this installed platform; use the browser.' in stdout
         assert command not in stdout
-    elif any(line.lstrip().startswith('app ') and line.lstrip()[4:].lstrip().startswith('Open ') for line in help_text.splitlines()):
+    elif not modes and any(line.lstrip().startswith('app ') and line.lstrip()[4:].lstrip().startswith('Open ') for line in help_text.splitlines()):
         assert f'Desktop command (older separate Linux desktop app required): {command}' in stdout
     else:
         assert 'Desktop command is not available in this installed build; use the browser.' in stdout
@@ -131,6 +135,9 @@ def test_desktop_hint_renderer():
         ('Darwin', 'Desktop mode: unsupported', 'Native desktop is not available on this installed platform; use the browser.'),
         ('Linux', '  app  Open the optional desktop', 'Desktop command (older separate Linux desktop app required): /tmp/Manager\\ QA/soulsteads-agent-manager app --port 8411'),
         ('Darwin', '  app  Open the optional desktop', 'Native desktop is not available on this installed platform; use the browser.'),
+        ('Linux', 'Desktop mode: integrated\nDesktop mode: headless', 'Desktop capability is ambiguous in this installed build; use the browser.'),
+        ('Linux', 'Desktop mode: integrated\nDesktop mode: integrated', 'Desktop capability is ambiguous in this installed build; use the browser.'),
+        ('Linux', 'Desktop mode: unexpected\n  app  Open the optional desktop', 'Desktop command is not available in this installed build; use the browser.'),
         ('Linux', 'Usage: command', 'Desktop command is not available in this installed build; use the browser.'),
     )
     for platform, help_text, expected in fixtures:

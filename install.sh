@@ -361,16 +361,19 @@ manager_source_artifact() {
 # Product-owned UI guidance; read only the trusted installed CLI's top-level help.
 # BEGIN MANAGER DESKTOP GUIDANCE
 manager_desktop_hint_from_help() {
-    local binary=$1 platform=$2 port=$3 help=$4 command
+    local binary=$1 platform=$2 port=$3 help=$4 command mode_count
     printf -v command '%q app' "$binary"
     if [[ -n $port ]]; then command="$command --port $port"; fi
-    if grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
+    mode_count=$(grep -c '^Desktop mode:' <<< "$help" || :)
+    if [[ $mode_count -gt 1 ]]; then
+        printf '%s\n' 'Desktop capability is ambiguous in this installed build; use the browser.'
+    elif grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
         printf 'Native desktop command: %s\n' "$command"
     elif grep -Fxq 'Desktop mode: headless' <<< "$help"; then
         printf '%s\n' 'Native desktop is not included in this headless build; use the browser.'
     elif grep -Fxq 'Desktop mode: unsupported' <<< "$help" || [[ $platform != Linux ]]; then
         printf '%s\n' 'Native desktop is not available on this installed platform; use the browser.'
-    elif grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
+    elif [[ $mode_count == 0 ]] && grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
         printf 'Desktop command (older separate Linux desktop app required): %s\n' "$command"
     else
         printf '%s\n' 'Desktop command is not available in this installed build; use the browser.'
