@@ -22,6 +22,10 @@ For a bug report, include the version or commit, the steps to reproduce, and wha
 
 ## Check your change locally
 
+Run `./validate.sh` before requesting review. Include the results and any
+skipped checks in your PR. GitHub runs a short Linux check on pull requests.
+Dispatch full platform and packaging workflows for release candidates.
+
 Use Rust 1.89 or later and Python 3. For service or onboarding changes, run the disposable fixture after building:
 
 ```sh
@@ -57,15 +61,13 @@ and the actual installer smoke to qualify changed installer source.
 
 ## Validate a release candidate
 
-Routine PRs and pushes to `main` run native checks on Linux and Apple Silicon.
-[Manager installer smoke](.github/workflows/installer-smoke.yml) runs on both
-when the formula, installer, test, workflow, or tested install instructions change.
-It tests the candidate's install entry points against the published release they
-reference; it does not install a newly built candidate package.
+The [installer smoke test](.github/workflows/installer-smoke.yml) uses the
+published release referenced by the candidate installer. Run it separately
+from the native package build.
 
-Before publishing, dispatch **Manager installer smoke** and
+Before publishing, dispatch **CI**, **Manager installer smoke** and
 [Manager native packages](.github/workflows/release-package.yml) on the intended
-release-candidate ref. Verify that both runs report the intended commit and pass.
+release-candidate ref. Verify that all runs report the intended commit and pass.
 Use the `manager-release-assets` artifact from the successful package run: its
 collector requires both Linux architectures and both Mac architectures (Apple
 Silicon and Intel). Neither workflow publishes a release.
