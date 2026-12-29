@@ -365,6 +365,7 @@ confirm_service() (
   IFS= read -r reply <&3 || return 1
   case "$reply" in
     ''|[yY]|[yY][eE][sS]) return 0 ;;
+    [nN]|[nN][oO]) return 2 ;; # Explicit decline, distinct from no terminal or EOF.
     *) return 1 ;;
   esac
 )
@@ -408,6 +409,7 @@ HELP
     source_mode=0
     verified_version=''
     prepare=0
+    foreground=0
     offer_service=0
     if (( $# == 0 )); then offer_service=1; fi
     require_setup_code=0
@@ -541,8 +543,13 @@ HELP
         elif [[ $platform == Darwin ]] && launchctl print "gui/$UID" >/dev/null 2>&1; then
             manager_available=1
         fi
-        if [[ $manager_available == 0 ]] || ! confirm_service 'Install and start the Manager user service?' 1; then
+        if [[ $manager_available == 0 ]]; then
             prepare=1
+        else
+            confirm_service 'Start the Manager user service? Choose n to run in this terminal.' 1 || {
+                if [[ $? == 2 ]]; then foreground=1; fi
+                prepare=1
+            }
         fi
     fi
     if [[ $prepare == 0 ]]; then service_preflight; fi
@@ -667,6 +674,13 @@ HELP
                 ;;
         esac
     }
+    if [[ $foreground == 1 ]]; then
+        trap - ERR
+        print_sign_in
+        printf 'Running Manager in this terminal. Stop with Ctrl-C.\n'
+        "$exe" serve "$state" --port "$port" </dev/tty
+        exit 0
+    fi
     if [[ $prepare == 1 ]]; then
         printf 'Prepared %s\nService not started.\nNext: %q serve %q --port %s\n' "$state" "$exe" "$state" "$port"
         print_sign_in
