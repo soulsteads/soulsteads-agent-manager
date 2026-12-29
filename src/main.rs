@@ -41,6 +41,7 @@ mod manager_preferences;
 #[allow(dead_code)]
 #[path = "../vendor/soulsteads-platform/messaging_settings.rs"]
 mod messaging_settings;
+#[cfg(target_os = "linux")]
 mod manager_app;
 mod manager_service;
 mod messaging_artifact;
@@ -48,6 +49,7 @@ mod native_candidate;
 mod node;
 mod owner;
 mod product_grant;
+#[cfg(target_os = "linux")]
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_app.rs"]
 mod product_app;
@@ -387,7 +389,15 @@ enum RemoteInstallCommand {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::App { port, open_setup } => manager_app::launch(port, open_setup)?,
+        Command::App { port, open_setup } => {
+            #[cfg(target_os = "linux")]
+            manager_app::launch(port, open_setup)?;
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (port, open_setup);
+                anyhow::bail!("Soulsteads product desktop apps are currently available on Linux.");
+            }
+        }
         Command::Service { action } => manager_service::run(action)?,
         Command::Hindsight { action } => hindsight::run(action).await?,
         #[cfg(feature = "activation-fixture")]
