@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+Changes since [v0.3.0](https://github.com/soulsteads/soulsteads-agent-manager/releases/tag/v0.3.0).
+
+### Manage an optional Hindsight memory service
+
+- Find **Set up Hindsight** in Software for an enrolled Linux host. The [owner-operated guide](docs/hindsight.md#install-a-managed-linux-user-service) explains the prerequisites and how to stage the exact Hindsight API Slim 1.4.1 wheel and hash-pinned dependencies for an offline, reviewed installation.
+- Use `hindsight install` to preview and explicitly confirm a fresh, private runtime and disabled systemd user-service definition. Configure supported settings through a separate reviewed operation; start, stop, restart, enable or uninstall the owned unit explicitly. Uninstall preserves runtime files, settings and the external database.
+- The database administrator must provide a dedicated PostgreSQL database with pgvector and prepare the matching schema separately. Manager does not provision or migrate it, adopt an existing Hindsight instance, install embedded pg0, or upgrade its database. Secrets and provider choices remain with the owner on the host; the browser does not grant itself service control. Loopback health and service identity are separate observations.
+
+### Installation and packaging
+
+- Explicit `--version vX.Y.Z` can install the selected official prerelease artifact while other platform assets are pending, when the published prerelease and selected checksum/bytes meet the installer requirements. The default still selects the latest stable release, requires the complete stable manifest, verifies the applicable Linux ABI and probes the selected executable. Partial availability is not full release qualification.
+- Preserve the complete upstream framework notices and exact source provenance for the two pinned objc2 dependencies required by Mac package collection. The optional desktop app launcher remains Linux-only; unsupported non-Linux `app` invocations return a clear diagnostic without reading local setup state.
+
+### Boundaries
+
+- The built-in managed-software catalog remains pinned to its existing reviewed releases. This version does not automatically install newer child-product versions, configure their credentials, start their services, or expand production multiuser authority.
+- Linux source/package tests cover owner enrollment, the existing receipt-specific reviewed-task journey and the bounded Hindsight setup paths. Native macOS and the complete release-package matrix still require qualification before publication; no native Hindsight memory/database/provider deployment or macOS desktop availability is implied.
+
 ## 0.3.0
 
 Changes since [v0.2.0](https://github.com/soulsteads/soulsteads-agent-manager/releases/tag/v0.2.0).
