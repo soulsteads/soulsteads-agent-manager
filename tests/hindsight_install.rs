@@ -277,6 +277,14 @@ fn requirements_reject_equivalent_distribution_names() {
         assert!(!host.path(".soulsteads").exists());
         assert!(!host.path("config/systemd").exists());
     }
+    for invalid in ["-review", "review_", "___"] {
+        let pin = format!("{invalid}==1.0 --hash=sha256:{WHEEL_HASH}\n");
+        private(&req, &(original.clone() + &pin), 0o600);
+        let denied = host.install(&[]);
+        assert!(!denied.status.success());
+        assert!(!host.path(".soulsteads").exists());
+        assert!(!host.path("config/systemd").exists());
+    }
     private(&req, &original, 0o600);
     assert_eq!(json(host.install(&[]))["status"], "preview");
 }

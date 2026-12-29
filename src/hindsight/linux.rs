@@ -362,8 +362,10 @@ fn requirements(text: &str) -> Result<()> {
             .collect::<Vec<_>>()
             .join("-")
             .to_ascii_lowercase();
+        let valid_boundary = |b: Option<&u8>| b.is_some_and(u8::is_ascii_alphanumeric);
         ensure!(
-            !base.is_empty()
+            valid_boundary(base.as_bytes().first())
+                && valid_boundary(base.as_bytes().last())
                 && base
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
