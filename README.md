@@ -19,11 +19,11 @@ Agent Manager gives your team a self-hosted web console for Hermes, OpenClaw and
 
 ## See Agent Manager in action
 
-Start in **Overview** in Agent inventory to see which machines are reporting and what needs a closer look. Here, one machine is unavailable and another reports a missing router configuration.
+In **Overview**, inspect a missing Model Router path. Then open **Agents** and select `release-notes` to see its registered resources by machine.
 
-![Agent Manager's desktop overview shows two of three machines reporting, with an unavailable machine and a missing Model Router path flagged in the inventory.](assets/screenshots/agent-inventory-overview.webp)
+![Animated demo: inspect a missing Model Router path, then open the release-notes agent and see its resources on studio and lab.](assets/screenshots/agent-inventory-demo.gif)
 
-*Screenshots show demo data in Agent inventory.*
+*This demo uses sample inventory. [View the static Overview screenshot](assets/screenshots/agent-inventory-overview.webp).*
 
 ## What you can do
 
