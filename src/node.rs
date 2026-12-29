@@ -3,6 +3,24 @@ pub(crate) mod messaging_activation;
 pub(crate) mod product_config;
 pub(crate) mod workboard_install;
 
+#[cfg(target_os = "linux")]
+pub(crate) async fn hindsight_ready(port: u16) -> bool {
+    let Ok(Ok(stream)) = timeout(
+        PORT_PROBE_TIMEOUT,
+        TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)),
+    )
+    .await
+    else {
+        return false;
+    };
+    timeout(
+        HTTP_HEALTH_TIMEOUT,
+        http_health::responds(stream, port, http_health::Probe::Hindsight),
+    )
+    .await
+    .unwrap_or(false)
+}
+
 use crate::disk::{self, Enrollment};
 use crate::docker;
 use crate::hermes::{self, Discovery, Root};

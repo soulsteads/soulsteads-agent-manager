@@ -12,6 +12,7 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     move: "Move or relocate an Agent Home",
     launch: "Review launch choices",
     skillstore: "Install Skillstore",
+    hindsight: "Set up Hindsight",
     storage: "Enroll a filesystem",
     docker: "Enroll Docker containers",
   };
@@ -75,7 +76,7 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     restore: ["archive", "sha", "dest", "cli"],
     move: ["home", "archive", "dest", "cli", "transfer", "received", "sha"],
   };
-  const guideOnly = ["launch", "skillstore", "storage", "docker"];
+  const guideOnly = ["launch", "skillstore", "hindsight", "storage", "docker"];
   const element = (tag, t) => {
     const e = document.createElement(tag);
     if (t) e.textContent = t;
@@ -171,11 +172,32 @@ function setupGuide(out, products, defaults = null, checkHermesHelper, viewMessa
     clearPlan();
     refreshInstaller = null;
     inputs.replaceChildren();
-    introduction.hidden = task.value === "skillstore" || task.value === "docker";
+    introduction.hidden = ["skillstore", "hindsight", "docker"].includes(task.value);
     submit.hidden = guideOnly.includes(task.value);
     if (task.value === "skillstore") {
       refreshInstaller = skillstoreInstaller(plan, installDefaults);
       installDefaults = undefined;
+      return;
+    }
+    if (task.value === "hindsight") {
+      const guide = element("a", "Read the Hindsight installation and configuration guide");
+      guide.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/hindsight.md#install-a-managed-linux-user-service";
+      plan.append(
+        element("h2", "Prepare the Linux host"),
+        element("p", defaults?.node ? `Selected machine: ${defaults.node}. Run these commands in your own login on that machine.` : "Run these commands in your own login on the machine that will run Hindsight."),
+        element("p", "Nothing is installed by this page. Stage the reviewed offline Python wheel bundle and an owner-private settings file on the host. Never paste Hindsight credentials into Manager."),
+        guide,
+        element("h2", "Preview and confirm on the host"),
+        element("pre", `soulsteads-agent-manager hindsight install \\
+  --bundle /path/to/verified-wheels --settings /path/to/private-settings.toml \\
+  --uv /path/to/uv --python /path/to/python3.12 --port 8888`),
+        element("p", "Check the preview for the actual version, loopback port and owned paths. Repeat the same command with --confirm and the exact review token. Installation does not start the API."),
+        element("h2", "Start and verify separately"),
+        element("p", "Have the database operator prepare the dedicated PostgreSQL schema for this exact Hindsight release before starting. Manager never initializes or migrates the database."),
+        element("pre", `soulsteads-agent-manager hindsight start
+soulsteads-agent-manager hindsight status`),
+        element("p", "Check the service state and loopback health separately. A healthy port does not prove which process owns it. Verify the listener before adding clients. Register the exact port and, optionally, soulsteads-hindsight.service in the machine policy to monitor or control it from Manager."),
+      );
       return;
     }
     if (task.value === "storage") {

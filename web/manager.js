@@ -2732,7 +2732,7 @@
       [names[entry.kind], entry.repo, entry.summary].join(" ").toLowerCase().includes(q));
     const list = box("grid software-catalog");
     for (const entry of cards) {
-      const url = "https://github.com/soulsteads/" + entry.repo;
+      const url = "https://github.com/" + (entry.upstream ? entry.repo : "soulsteads/" + entry.repo);
       const title = names[entry.kind];
       const card = box("card software-card", el("h2", title), text(entry.summary),
         box("row", badge("Catalog " + entry.tag),
@@ -2981,6 +2981,13 @@
         inspect.disabled = !supported || (remote && remoteSshInstalls.get(`${target?.id}/${entry.kind}`)?.outcome === "pending");
         card.append(inspect, status, controls, guidance);
         if (entry.kind === "messaging" && remote && supported) card.append(messagingActivationPanel(target));
+      }
+      if (entry.kind === "hindsight") {
+        card.append(text("Install on the owning Linux machine. For an existing installation, register it for observation without adopting it."));
+        card.append(btn("Set up Hindsight", () => {
+          navigate("Setup", () => { setupDefaults = { task: "hindsight", node: host || null }; });
+          focusContent();
+        }, "inspect"));
       }
       if (entry.kind === "skillstore") {
         const target = host ? machines.find((m) => m.id === host) : null;
