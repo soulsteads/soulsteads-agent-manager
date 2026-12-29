@@ -145,6 +145,9 @@ def test_install(platform, require_code=False):
             assert state.stat().st_mode & 0o777 == 0o700
             installed = home / '.soulsteads/bin' / NAME
             assert installed.read_bytes() == BINARY.read_bytes()
+            assert f'{installed} app --port {port}' in result.stdout
+            assert f'Browser URL: {url}/' in result.stdout
+            assert 'verified listening' in result.stdout
             assert installed.parent.stat().st_mode & 0o777 == 0o700
             assert not (state / 'bin').exists()
             assert (state / 'key').stat().st_mode & 0o777 == 0o600
@@ -667,7 +670,7 @@ def test_cli_release():
         preview = subprocess.run(['/bin/bash', script, '--cli-only', '--dry-run'], env=env,
                                  capture_output=True, text=True, timeout=90)
         assert preview.returncode == 0 and str(binary) in preview.stdout, preview.stderr
-        assert not binary.exists()
+        assert not binary.exists() and 'Desktop command' not in preview.stdout
         override = dict(env, SOULSTEADS_BIN_DIR=str(home / 'different-bin'))
         result = subprocess.run(['/bin/bash', script, '--cli-only', '--version', 'v0.2.0', '--dry-run'], env=override,
                                 capture_output=True, text=True, timeout=90)
@@ -675,6 +678,10 @@ def test_cli_release():
         result = subprocess.run(['/bin/bash', '-s', '--', '--cli-only', '--version', 'v0.2.0'], input=script.read_text(), env=env, capture_output=True, text=True, timeout=400)
         assert result.returncode == 0, result.stderr
         assert subprocess.check_output([binary, '--version'], text=True).strip() == f'{NAME} 0.2.0'
+        assert f'{binary} app' in result.stdout
+        assert 'Default browser URL once configured and started: http://127.0.0.1:7810/' in result.stdout
+        assert 'Nothing was configured or started.' in result.stdout and 'verified listening' not in result.stdout
+        assert '--prepare --binary' in result.stdout
         assert binary.parent.stat().st_mode & 0o777 == 0o700
         assert not (home / '.soulsteads/manager').exists()
         assert not (home / '.local/bin' / NAME).exists()
@@ -1050,6 +1057,9 @@ def test_reattach_existing():
         args = ['/bin/bash', ROOT / 'install.sh', '--prepare', '--binary', BINARY, '--port', str(port)]
         first = subprocess.run(args, env=env, cwd=home, capture_output=True, text=True, timeout=30)
         assert first.returncode == 0, first.stderr
+        assert 'Service not started.' in first.stdout and 'verified listening' not in first.stdout
+        assert f"{home / '.soulsteads/bin' / NAME} app --port {port}" in first.stdout
+        assert f'Browser URL: http://127.0.0.1:{port}/' in first.stdout
         state = home / '.soulsteads/manager'
         before = {p.name:p.read_bytes() for p in state.iterdir() if p.is_file()}
         retry = subprocess.run(args + ['--reuse-state'], env=env, cwd=home, capture_output=True, text=True, timeout=30)

@@ -606,7 +606,7 @@ HELP
         if [[ -f $state/owner-account.json ]]; then
             printf 'Open %s/ and sign in with your existing username and password.\n' "$url"
         elif [[ -f $state/open-setup.html ]]; then
-            printf 'Manager runs at %s/. Open %s/open-setup.html on this computer to create your account.\n' "$url" "$state"
+            printf 'Manager console URL: %s/. Open %s/open-setup.html on this computer to create your account once the console is running.\n' "$url" "$state"
         elif [[ -f $state/owner-enrollment-required ]]; then
             printf 'Open %s/ to create your account. On the Manager host, run:\n' "$url"
             printf '  %s account-enrollment %s\n' "$exe" "$state"
@@ -627,9 +627,18 @@ HELP
                 ;;
         esac
     }
+    print_launch_hints() {
+        if "$exe" app --help >/dev/null 2>&1; then
+            printf 'Desktop command (Linux, separately installed desktop app required): %q app --port %s\n' "$exe" "$port"
+        else
+            printf 'Desktop command is not available in this build: %q app\n' "$exe"
+        fi
+        printf 'Browser URL: %s/\n' "$url"
+    }
     if [[ $prepare == 1 ]]; then
-        printf 'Prepared %s\nTo start Manager in this terminal, run:\n  %q serve %q --port %s\n' "$state" "$exe" "$state" "$port"
+        printf 'Prepared %s\nService not started. To start Manager in this terminal, run:\n  %q serve %q --port %s\n' "$state" "$exe" "$state" "$port"
         print_sign_in
+        print_launch_hints
         print_path_hint
         exit 0
     fi
@@ -695,7 +704,8 @@ PLIST
             if final_pid=$(job_pid) && [[ $final_pid == "$pid" ]] &&
                 status_is / 200 && status_is /api/fleet 401; then
                 print_sign_in
-                printf 'Installed %s\nService: %s\n' "$exe" "$file"
+                printf 'Installed %s\nService: %s (verified listening)\n' "$exe" "$file"
+                print_launch_hints
                 print_path_hint
                 exit 0
             fi
@@ -864,7 +874,15 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) printf 'Use short command names in this terminal: export PATH=%q:"$PATH"\n' "$bin_dir";;
 esac
-printf 'Nothing was configured or started.\nNext: %s\n' "${setup:-https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md}"
+printf 'Nothing was configured or started.\n'
+if "$bin_dir/$name" app --help >/dev/null 2>&1; then
+    printf 'Desktop command (Linux, separately installed desktop app required): %q app\n' "$bin_dir/$name"
+else
+    printf 'Desktop command is not available in this build: %q app\n' "$bin_dir/$name"
+fi
+printf 'Default browser URL once configured and started: http://127.0.0.1:7810/\n'
+printf 'Prepare a fresh local console without starting it:\n  curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --prepare --binary %q\n' "$bin_dir/$name"
+printf 'For an existing configuration, see the recovery steps: %s\n' "${setup:-https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/service.md}"
 )
 # Parse both complete implementations and this entire dispatch before any setup.
 {
