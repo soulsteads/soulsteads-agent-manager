@@ -71,7 +71,7 @@ PYLEGAL
 # remains independent. Canonical Platform main 147755eab640fb8271acab05cb8f6dd97f81062c,
 # source bundle manifest SHA-256 80cca0929f6921a50e71035b0cfa303f4763a0af0ffc0e746ff6a1410131bd85.
 # Root script is self-contained; do not duplicate the fragment files in this repo.
-printf '%s  %s\n' '2a5d8d89f8dfbf3d7f37d441fe31a7710c370f0293167b2d2d82097fb5638224' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' 'f57d0b2e60d219b50d24c5faf0156c942e5d33439fe34f2d3a4cd5efa5c9608b' 'install.sh' | shasum -a 256 -c -
 python3 -B - <<'PYINSTALLER'
 from pathlib import Path
 import hashlib
@@ -92,3 +92,20 @@ for marker, expected in fragments.items():
         raise SystemExit(f"embedded installer fragment differs: {marker}")
 print("Verified the exact independently pinned standalone installer fragments.")
 PYINSTALLER
+
+# Separate immutable Platform #22 candidate; current runtime pins remain unchanged.
+# Reviewed source revision: 09b3be7a08c2f7624a92e8a3aad141b46aefbeaf
+python3 -B - <<'PYUPGRADE'
+from pathlib import Path
+import hashlib
+script = Path("install.sh").read_bytes()
+for marker, expected in {
+    "verified-release-publish": "b036558a788762511c3b3af35b72e5f17c27c5e7008e44826c72ea5e4dd3108d",
+    "linux-user-service-upgrade": "7729c2664efd1891200999d734007ef4c2457c46568c4473cd918643931be46d",
+}.items():
+    begin = f"# BEGIN exact Platform {marker} (09b3be7a)\n".encode()
+    end = f"# END exact Platform {marker}\n".encode()
+    assert script.count(begin) == 1 and script.count(end) == 1
+    assert hashlib.sha256(script.split(begin, 1)[1].split(end, 1)[0]).hexdigest() == expected
+print("Verified exact common release upgrade and Linux user-service fragments.")
+PYUPGRADE

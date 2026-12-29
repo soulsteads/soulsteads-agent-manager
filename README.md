@@ -63,10 +63,12 @@ Install the latest stable official release, verify its published checksums, and 
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
-Open the local address printed by the installer. Create your username and
-password if prompted, or sign in to your existing account. Older releases
-may ask for a private key. See [first sign-in](docs/service.md#first-sign-in)
-for the steps that match your version.
+Press Enter to start the user service when prompted, or choose **n** for
+foreground mode. Open the private setup link to create a username and
+password. You can also [set up the owner from a terminal](docs/service.md#create-your-first-owner).
+For older versions, see [first sign-in](docs/service.md#first-sign-in).
+
+Run the same command to upgrade. Your configuration stays in place.
 
 **First success:** sign in, open **Machines**, and look for **local** with its **console** resource. This confirms the console is running, not that an agent is enrolled or ready.
 

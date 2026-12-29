@@ -73,6 +73,10 @@ Agent inventory の **Overview**（概要）から、どのマシンが情報を
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+同じコマンドを再実行すると、`~/.soulsteads/bin` の既存 CLI を更新できます。既存の設定は保持され、停止中のサービスは起動しません。
+
+[v0.3.0](docs/service.md#create-your-first-owner): 対応ビルドでは最初の所有者をユーザー名とパスワードで設定できます。SSH 用のプライベート端末手順はガイドを参照してください。
+
 公開済みの特定のバージョンを選択するか、公式 main をビルドするには、[インストールモード](docs/service.md#choose-what-to-install)を参照してください。
 
 表示されたアドレスを同じマシンのブラウザーで開き、画面の案内に従います：
