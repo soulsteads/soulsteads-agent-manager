@@ -1,6 +1,7 @@
 """Exercise Manager's real collector with disposable staged package fixtures."""
 from hashlib import sha256
 import json
+import re
 import runpy
 import shutil
 from pathlib import Path
@@ -227,6 +228,32 @@ class CollectorTests(unittest.TestCase):
         self.write_manifest(self.stage, self.names)
         self.assertNotEqual(self.collect().returncode, 0)
         self.assertFalse((self.output / "SHA256SUMS").exists())
+
+
+@unittest.skipUnless((ROOT / ".github/workflows/ci.yml").is_file(), "requires the source checkout workflows")
+class WorkflowDispatchTests(unittest.TestCase):
+    def test_automatic_linux_and_manual_macos(self):
+        for workflow_name, check_name in (("ci.yml", "Native checks"),
+                                          ("installer-smoke.yml", "Homebrew and streamed Bash")):
+            workflow = (ROOT / ".github/workflows" / workflow_name).read_text()
+            match = re.search(r"(?m)^        os: \$\{\{ fromJSON\(github\.event_name == 'workflow_dispatch' && '([^']+)' \|\| '([^']+)'\) \}\}$", workflow)
+            self.assertIsNotNone(match)
+            manual, automatic = map(json.loads, match.groups())
+            self.assertEqual(automatic, ["ubuntu-latest"])
+            self.assertEqual(manual, ["ubuntu-latest", "macos-latest"])
+            self.assertIn(f"name: {check_name} ($" + "{{ matrix.os }})", workflow)
+            self.assertIn("runs-on: $" + "{{ matrix.os }}", workflow)
+            self.assertIn("  workflow_dispatch:", workflow)
+
+        release = (ROOT / ".github/workflows/release-package.yml").read_text()
+        self.assertEqual(release.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0].strip(), "workflow_dispatch:")
+        expected = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
+        self.assertEqual(re.findall(r"(?m)^            platform: (\S+)$", release), expected)
+        self.assertIn("needs: package", release)
+        self.assertIn("python3 scripts/collect-release.py matrix release-assets", release)
+        self.assertIn("contents: read", release)
+        self.assertNotIn("contents: write", release)
+        self.assertNotIn("release upload", release)
 
 
 if __name__ == "__main__":

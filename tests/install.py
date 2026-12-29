@@ -29,7 +29,7 @@ BINARY = Path(os.environ.get('MANAGER_BIN', ROOT / 'target/debug' / NAME)).resol
 
 # Run the exact rendered command, not a parallel reconstruction of it.
 SUPERVISOR = r'''
-import os, pathlib, plistlib, shlex, subprocess, sys
+import os, pathlib, plistlib, shlex, signal, socket, subprocess, sys, time
 home = pathlib.Path.home()
 args = sys.argv[1:]
 job = home / 'pid'
@@ -50,7 +50,17 @@ if args[0] == '--user':
     args = args[1:]
     unit = home / '.config/systemd/user/soulsteads-agent-manager.service'
     if args[0] == 'show':
-        if 'LoadState' in args:
+        if 'InvocationID' in args:
+            assert args[-1] == unit.name
+            active = job.exists()
+            pid = int(job.read_text()) if active else 0
+            command = shlex.split(next(x[10:] for x in unit.read_text().splitlines() if x.startswith('ExecStart=')))
+            properties = {'Id':unit.name,'LoadState':'loaded','ActiveState':'active' if active else 'inactive',
+                          'SubState':'running' if active else 'dead','MainPID':pid,
+                          'InvocationID':f'{pid:032x}','NeedDaemonReload':'no',
+                          'ExecStart':'{ path='+command[0]+' ; argv[]='+command[0]+' serve ; ignore_errors=no }'}
+            for key,value in properties.items(): print(f'{key}={value}')
+        elif 'LoadState' in args:
             print('not-found')
         elif args == ['show', '-p', 'UnitPath', '--value']:
             print(unit.parent, '/usr/lib/systemd/user')
@@ -65,8 +75,18 @@ if args[0] == '--user':
         sys.exit()
     if args[0] in ('daemon-reload', 'is-enabled'):
         sys.exit()
-    assert args[:2] == ['enable', '--now']
     cmd = shlex.split(next(x[10:] for x in unit.read_text().splitlines() if x.startswith('ExecStart=')))
+    if args == ['try-restart', unit.name]:
+        if not job.exists(): sys.exit(0)
+        os.kill(int(job.read_text()), signal.SIGTERM)
+        port=int(cmd[cmd.index('--port')+1])
+        for _ in range(100):
+            with socket.socket() as probe:
+                if probe.connect_ex(('127.0.0.1',port)): break
+            time.sleep(.05)
+        else: sys.exit(1)
+    else:
+        assert args[:2] == ['enable', '--now']
 else:
     if args[0] == 'print':
         if args[1].count('/') == 1:
@@ -163,7 +183,11 @@ def test_install(platform, require_code=False):
                 assert not (state / 'open-setup.html').exists()
             else:
                 assert status == {'mode': 'enrollment', 'local_setup_available': True}
-                assert 'create your account' in result.stdout and 'open-setup.html' in result.stdout
+                # Completion must point to this exact private, one-use launcher
+                # and promise username/password creation, not a manual code.
+                assert f'Open {state}/open-setup.html on this computer to create your username and password.' in result.stdout
+                assert f'Browser URL (verified responding): {url}/' in result.stdout
+                assert 'Enter the one-time code in the web UI.' not in result.stdout
                 assert (state / 'owner-enrollment.json').exists()
                 assert (state / 'open-setup.html').stat().st_mode & 0o777 == 0o600
 
@@ -823,7 +847,7 @@ def test_streamed_release():
     source = (ROOT / 'install.sh').read_bytes()
     assert source.endswith(b'\n}\n'), "Installer invocation must be guarded through EOF"
     version = '0.2.0'
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp:
         home = Path(tmp).resolve()
         state = home / '.soulsteads/manager'
         env = install_environment(home, host_platform.system())
@@ -865,6 +889,34 @@ def test_streamed_release():
             assert len(fleet) == 1 and fleet[0]['online']
             assert stream(source).returncode != 0
             assert (state / 'key').read_text().strip() == key
+            if host_platform.system() == 'Linux':
+                # Exact real release upgrade, same state and one matching running
+                # user-service shim restart; no setup re-entry on bare selection.
+                old_pid=int((home / 'pid').read_text())
+                old_inode=binary.stat().st_ino
+                config={name:(state/name).read_bytes() for name in ('key','node.toml','fleet.toml')}
+                args=['/bin/bash','-s','--','--version','v0.3.0']
+                upgraded=subprocess.run(args,input=source,env=env,cwd=ROOT,capture_output=True,timeout=400)
+                assert upgraded.returncode==0, upgraded.stderr
+                new_pid=int((home/'pid').read_text())
+                assert new_pid!=old_pid and Path(f'/proc/{new_pid}/exe').samefile(binary)
+                assert binary.stat().st_ino!=old_inode and subprocess.check_output([binary,'--version'],text=True).strip()==f'{NAME} 0.3.0'
+                assert config=={name:(state/name).read_bytes() for name in config}
+                assert not (state/'owner-enrollment-required').exists() and not (state/'owner-account.json').exists()
+                assert list(binary.parent.iterdir())==[binary]
+                inode=binary.stat().st_ino
+                repeat=subprocess.run(args,input=source,env=env,cwd=ROOT,capture_output=True,timeout=400)
+                assert repeat.returncode==0 and binary.stat().st_ino==inode and int((home/'pid').read_text())==new_pid
+                calls=(home/'systemctl-calls').read_text().splitlines()
+                assert calls.count(f'--user try-restart {NAME}.service')==1
+                # The next version can add inventory response fields. Preserve
+                # the existing exact same-version restart comparison below by
+                # capturing the upgraded response after verifying old-key use.
+                with client.open(req,timeout=4) as response:
+                    upgraded_fleet=json.load(response)
+                assert len(upgraded_fleet)==1 and upgraded_fleet[0]['online']
+                fleet=upgraded_fleet
+                print('PASS: actual v0.2.0 to v0.3.0 release upgrade, same private settings, one matching Linux user-service restart and identical no-op')
             # Reuse the exact installed service arguments, preserving the
             # private directory. The shims avoid altering the caller's OS jobs.
             original_pid = int((home / 'pid').read_text())
@@ -945,10 +997,17 @@ def test_downloaded_prepared_release():
         assert not (home / 'pid').exists()
         key = (state / 'key').read_text().strip()
         assert len(key) == 64 and key not in result.stdout + result.stderr
-        before = result.stdout.split('To start Manager in this terminal, run:\n', 1)[1]
-        command = shlex.split(before.splitlines()[0])
+        # Prepared installs must never say the console is already running.
+        # Execute the single actual next-step command and require its exact
+        # selected binary, state and port; no new service manager is involved.
+        assert 'Service not started.' in result.stdout
+        next_steps = [line.removeprefix('Next: ') for line in result.stdout.splitlines() if line.startswith('Next: ')]
+        assert len(next_steps) == 1, result.stdout
+        command = shlex.split(next_steps[0])
         assert command == [str(binary), 'serve', str(state), '--port', str(port)]
         url = f'http://127.0.0.1:{port}'
+        assert f'Browser URL once started: {url}/' in result.stdout
+        assert 'verified responding' not in result.stdout
         request = urllib.request.Request(f'{url}/api/fleet', headers={'Authorization': 'Bearer ' + key})
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         server = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

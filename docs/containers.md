@@ -53,7 +53,7 @@ Open the intended container in the verified inventory and copy its full 64-chara
 
 ```toml
 [[docker.control]]
-id = "bfc93d919d517ab53e94f749d74ab8fe7af199576e149609bc6bdacdfdb0daa0"
+id = "REPLACE_WITH_CONTAINER_ID"
 actions = ["start", "stop", "restart"]
 ```
 

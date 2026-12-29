@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 この翻訳は閲覧用です。英語版 README が正本です。ドキュメントや実際の画面は英語の場合があります。
 
@@ -73,6 +73,10 @@ Agent inventory の **Overview**（概要）から、どのマシンが情報を
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+同じコマンドを再実行すると、`~/.soulsteads/bin` の既存 CLI を更新できます。既存の設定は保持され、停止中のサービスは起動しません。
+
+[v0.3.0](docs/service.md#create-your-first-owner): 対応ビルドでは最初の所有者をユーザー名とパスワードで設定できます。SSH 用のプライベート端末手順はガイドを参照してください。
+
 公開済みの特定のバージョンを選択するか、公式 main をビルドするには、[インストールモード](docs/service.md#choose-what-to-install)を参照してください。
 
 表示されたアドレスを同じマシンのブラウザーで開き、画面の案内に従います：
@@ -84,12 +88,6 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 詳細は[初回ログインとリモートアクセス](docs/service.md#first-sign-in)を参照してください。
 
 **最初の成功確認：** ログインして **Machines** を開き、**local** とその **console** リソースを探します。これでコンソールが稼働していることは確認できますが、エージェントが登録済みまたは準備完了であることの証明ではありません。
-
-まだサービスを起動したくない場合は、**CLI のみをインストール**してください。Bash は最新の公式安定版をダウンロードします。チェックアウトやコンパイラーは不要です。Homebrew が固定するバージョンと異なる場合があります：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 必要に応じて、表示された PATH の設定に従ってください。Homebrew でもインストールできます：
 

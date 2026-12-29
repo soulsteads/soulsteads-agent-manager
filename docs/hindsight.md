@@ -31,9 +31,9 @@ wheel sources, and put one exact `name==version --hash=sha256:…` pin per line 
 `requirements.txt` in the wheel directory. Do not add index flags, includes,
 source distributions, or wheel URLs. The required upstream universal wheel is
 `hindsight_api_slim-1.4.1-py3-none-any.whl`, SHA-256
-`adcb80f7d28a234daa027c2b308b9200ad6b665b67d83d2b8600a95692160ebb`.
+`adcb80f7d28a…`.
 Also pin `python-dotenv==1.2.5` to the universal wheel SHA-256
-`073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300`.
+`073c49d7fb90…`.
 The managed launcher disables discovery of nearby `.env` files and does not
 inherit service-manager model, database, or Python settings.
 For example, use `uv pip compile --generate-hashes --no-annotate --no-header`
@@ -200,3 +200,5 @@ enabling this policy.
 
 See [Hindsight's monitoring reference](https://hindsight.ai/oss/developer/monitoring)
 and [self-hosted installation guide](https://hindsight.ai/oss/developer/installation).
+
+[Full verification digests](../verification-digests.tsv) are indexed by the prefixes shown here.

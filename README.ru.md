@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 Перевод предназначен для удобства чтения; каноническая версия — английский README. Документация и интерфейс могут оставаться на английском.
 
@@ -73,6 +73,10 @@ Agent Manager предоставляет вашей команде самост�
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Повторите ту же команду, чтобы обновить существующий CLI в `~/.soulsteads/bin`. Текущая конфигурация сохраняется; остановленная служба не запускается.
+
+[v0.3.0](docs/service.md#create-your-first-owner): Поддерживаемые сборки позволяют создать первую учетную запись с именем и паролем; в руководстве описан способ через приватный терминал для SSH.
+
 Чтобы выбрать конкретный опубликованный релиз или собрать официальную ветку main, см. [режимы установки](docs/service.md#choose-what-to-install).
 
 Откройте выведенный адрес в браузере на той же машине и следуйте отображаемой подсказке:
@@ -84,12 +88,6 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 Подробности см. в разделе [Первый вход и удалённый доступ](docs/service.md#first-sign-in).
 
 **Первый успешный результат:** войдите, откройте **Machines** и найдите **local** с ресурсом **console**. Это подтверждает, что консоль работает, но не регистрацию или готовность агента.
-
-**Установите только CLI**, если пока не хотите запускать сервис. Bash загружает последний стабильный официальный релиз, без клонирования репозитория и компилятора. Homebrew может закреплять другую версию:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 При необходимости следуйте выведенным инструкциям по PATH. Или установите через Homebrew:
 

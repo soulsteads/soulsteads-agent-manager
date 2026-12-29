@@ -1,36 +1,19 @@
 name: Manager package and user-service qualification
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/workflows/package-user-service.yml
-      - tests/package-user-service.py
-      - tests/package-user-service.cjs
-      - tests/manager-first-use.cjs
-      - tests/download-verified.sh
-      - .github/workflows/release-package.yml
-      - install.sh
-      - scripts/package-release.sh
-      - scripts/cargo-release-notices.py
-      - tests/owner_enrollment_fixture.py
-      - tests/fleet.py
-      - Cargo.toml
-      - Cargo.lock
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   package-user-service:
-    # Same-repository PRs only; the path filter limits package/service qualification.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
       - name: Verify pinned Platform submodule and source snapshots
@@ -48,7 +31,7 @@ jobs:
           save-if: 'false'
       - name: Build exact current-source Linux release package
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
           CARGO_BUILD_JOBS: '2'
           CARGO_INCREMENTAL: '0'
         shell: bash

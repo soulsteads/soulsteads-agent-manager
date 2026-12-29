@@ -1,7 +1,7 @@
 # Pinned Soulsteads Platform source
 
 The fixed `platform/` Git submodule pins
-[Soulsteads Platform at b5716aa](https://github.com/soulsteads/soulsteads-platform/tree/b5716aabd2b0a35a3668f3834d434c9fb81a23c8).
+[Soulsteads Platform at b5716aa](https://github.com/soulsteads/soulsteads-platform/tree/b5716aabd2b0).
 Only the selected generated source snapshots are retained for reproducible
 builds and standalone source archives.
 
@@ -14,7 +14,7 @@ builds and standalone source archives.
 - `rust-database` provides the common driver interface. The SQLite and PostgreSQL adapters, storage editor, CLI prompts and one-use browser reviews are bundled for independent operation.
 - The typed product and Messaging adapters validate portable preferences. Manager owns host grants, authentication, remote transport and audit.
 
-The bundle manifest SHA-256 is `7b8ff53ee2ac6164b7bd8fa117048007b2ae05ad80743087f5f84001409d20bd`.
+The bundle manifest SHA-256 is `7b8ff53ee2ac…`.
 The root LICENSE covers the same Apache-2.0 terms and the root NOTICE
 retains the exact Platform attribution. Each is distributed once.
 The compiled Manager requires no running Platform service.
@@ -31,7 +31,7 @@ bash scripts/verify-platform.sh
 ```
 
 For an already initialized clean checkout, or when refreshing the reviewed
-pin, follow the [canonical component distribution guide](https://github.com/soulsteads/soulsteads-platform/blob/b5716aabd2b0a35a3668f3834d434c9fb81a23c8/docs/component-distribution.md).
+pin, follow the [canonical component distribution guide](https://github.com/soulsteads/soulsteads-platform/blob/b5716aabd2b0/docs/component-distribution.md).
 Update the exact Gitlink, selected bundle, independent manifest pin, and
 companion checksums together. Keep product-specific native packaging,
 provenance, digest and publication gates in place.
@@ -50,3 +50,5 @@ Do not use the archive-only check as a substitute for the Git checkout
 source-verification gate in CI.
 
 The build also includes the exact `rust-strict-json` component for bounded parsing with duplicate-key rejection. The `rust-product-settings` contract validates the fields and edits used by local and remote product configuration.
+
+[Full verification digests](../verification-digests.tsv) are indexed by the prefixes shown here.

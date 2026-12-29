@@ -17,6 +17,9 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 
 ## First install
 
+Run the optional `bash install.sh` commands from a checkout of this
+repository. The standard installer needs no extra arguments.
+
 ### Before you begin
 
 - Run the installer as your own user, without `sudo`.
@@ -29,7 +32,7 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
-The script selects the latest stable official GitHub release, verifies its published SHA256SUMS and executable version, and includes its license and dependency notices in the private installation directory.
+The script verifies the latest stable release and installs it with its licenses and dependency notices. On a fresh install with a terminal and service manager, press Enter to run in the background. If you decline or install headlessly, the script saves private configuration and prints a command for starting Manager.
 
 - **Architectures:** x86-64 and ARM64.
 - **Linux archive:** the minimum glibc version reported by the selected release (v0.2.0 requires 2.39+).
@@ -44,13 +47,13 @@ the official script and run `bash path/to/install.sh`. `--release` remains
 an explicit latest-stable alias. To select an exact numeric published tag:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --version v0.2.0
+bash install.sh --version v0.2.0
 ```
 
 To build the exact official main revision instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --source
+bash install.sh --source
 ```
 
 Source mode clones the canonical repository in private scratch, checks the
@@ -61,8 +64,17 @@ own reviewed local checkout, run its `./build.sh --install-dir PATH` and
 pass the resulting absolute executable to the service installer with
 `--binary`.
 
-The default mode continues to start the private user service after its
-preflight. To build or install only the executable, put `--cli-only` first,
+On a fresh installation, the default starts the private user service after
+preflight. Rerunning the plain installer or selecting an exact released version
+updates the existing canonical CLI without rerunning configuration, retaining
+old executable copies, or starting a stopped service. On Linux it uses the
+existing user service only if its configured executable and running process
+match that CLI; it verifies the new executable after a restart. A restart can
+briefly interrupt the console. Other services, including launchd on macOS, are
+not automatically restarted. If the service is stopped, start it explicitly.
+A custom destination, source build, or explicit `--binary`/`--reuse-state`
+continues to refuse a different existing executable. An identical release is a
+no-op. An older release is only a binary rollback, not a state rollback. To build or install only the executable, put `--cli-only` first,
 followed by an optional `--version vX.Y.Z` or `--source`. Use
 `--cli-only --dry-run` to resolve the release or source revision without
 installing anything. `--prepare` remains the service configuration mode
@@ -83,7 +95,7 @@ For a release archive or Debian package, follow the [packaged install guide](pac
 
 An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured for the persistent service.
 
-For a container, SSH-only session or a local trial, use the first-install command with `bash -s -- --prepare` instead of `bash`. This installs the CLI and creates a private local configuration. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
+In a session without a service manager or private terminal, the default installer prepares the CLI and private local configuration. For a local trial without a service, save the installer and run `bash install.sh --prepare`. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
 
 On macOS, run the default service installer from Terminal in your logged-in desktop session. The `--prepare` option also works over SSH. To run the console elsewhere, use the [private SSH tunnel](#first-sign-in) from your browser's machine.
 
@@ -92,7 +104,7 @@ On macOS, run the default service installer from Terminal in your logged-in desk
 Prefer just the CLI? The same root installer has an explicit CLI-only mode:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
+bash install.sh --cli-only
 ```
 
 This uses the selected checksum-verified published release, does not create Manager
@@ -131,7 +143,7 @@ On a build with `service` commands, manage the installed user service with `soul
 
 ## First sign-in
 
-1. If the installer prints a private `open-setup.html` path, open that file on the Manager host to create the first username and password. The launcher expires after 15 minutes and can be used once. If it expires, use the enrollment code method below. Otherwise open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
+1. If the installer prints a private `open-setup.html` path, open that file on the Manager host to create the first username and password. The launcher expires after 15 minutes and can be used once. If it expires or you are using SSH, create the owner on the private host terminal with `account-setup` below. Otherwise open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
 2. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser. Replace `user@manager-host` with your own SSH destination. If you chose another port during install, use that port throughout.
 
 ### Choose the setup method your build actually offers
@@ -142,7 +154,7 @@ Look at the sign-in page and the installer’s printed instructions. Current sou
 | --- | --- |
 | **Private setup launcher** — a new local install on a build with `account-local-setup` | Open the printed `open-setup.html` file on the Manager host; create a username and password, then sign in. |
 | **Access key** — the published v0.2.0 executable, including a fresh install | In a private terminal, locate the key file at the exact printed path and enter its contents in the console. No enrollment or owner-account command exists in this binary. |
-| **One-time enrollment code** — a build with `account-enrollment` | [Create your first owner](#create-your-first-owner). |
+| **Optional one-time enrollment code** — a build with `account-enrollment` | Use the explicit code flow below only if you chose it. |
 | **Private setup key** — a build with the earlier owner setup flow | Follow the printed key/owner instructions, or use `account-setup` if that build provides it. |
 | **Username and password** — a build with an enrolled owner | Sign in with your existing account. |
 
@@ -150,7 +162,22 @@ Do not run a command from a different build to bypass its sign-in. Never put an 
 
 ### Create your first owner
 
-Use this path when the installed build supports `account-enrollment`, including when a local setup launcher expires. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use `--source` to build official main, or select a compatible explicitly built CLI with `--binary`. The v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
+With a supporting build such as v0.3.0, run the following on the Manager host
+in a private interactive terminal after the installer has prepared its state:
+
+```sh
+~/.soulsteads/bin/soulsteads-agent-manager account-setup ~/.soulsteads/manager
+```
+
+Use the actual installed paths if different. Enter your username, password and
+password confirmation. Existing owners cannot be replaced. Sign in normally
+at the configured browser address; no enrollment code field is required.
+The published v0.2.0 CLI has no owner account command and still requires its
+private access key.
+
+#### Optional manually entered enrollment code
+
+Use this alternate path only when you explicitly choose code-based enrollment and the installed build supports `account-enrollment`. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use `--source` to build official main, or select a compatible explicitly built CLI with `--binary`. The v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
 
 To issue a code, use the executable and private state directory printed on the Manager host.
 

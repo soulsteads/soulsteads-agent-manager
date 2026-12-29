@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 Cette traduction facilite la lecture ; le README anglais fait foi. La documentation et l’interface peuvent être en anglais.
 
@@ -73,6 +73,10 @@ Ouvrez un agent pour voir ses ressources enregistrées regroupées par machine. 
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Relancez la même commande pour mettre à jour la CLI dans `~/.soulsteads/bin`. La configuration existante est conservée ; un service arrêté ne démarre pas.
+
+[v0.3.0](docs/service.md#create-your-first-owner): Les versions compatibles permettent de créer le premier compte avec un nom d’utilisateur et un mot de passe ; le guide explique la méthode sur un terminal privé pour SSH.
+
 Pour choisir une version publiée précise ou compiler la branche main officielle, consultez [les modes d’installation](docs/service.md#choose-what-to-install).
 
 Ouvrez l’adresse affichée dans un navigateur sur la même machine, puis suivez les instructions qui apparaissent :
@@ -84,12 +88,6 @@ Ouvrez l’adresse affichée dans un navigateur sur la même machine, puis suive
 Pour plus de détails, consultez [première connexion et accès distant](docs/service.md#first-sign-in).
 
 **Première vérification réussie :** connectez-vous, ouvrez **Machines** et recherchez **local** avec sa ressource **console**. Cela confirme que la console fonctionne, et non qu’un agent est inscrit ou opérationnel.
-
-**Installez uniquement la CLI** si vous ne souhaitez pas encore démarrer de service. Bash télécharge la dernière version stable officielle, sans copie du dépôt ni compilateur. Homebrew peut épingler une autre version :
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 Suivez les instructions PATH affichées si nécessaire. Vous pouvez aussi installer avec Homebrew :
 
