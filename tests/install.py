@@ -183,7 +183,11 @@ def test_install(platform, require_code=False):
                 assert not (state / 'open-setup.html').exists()
             else:
                 assert status == {'mode': 'enrollment', 'local_setup_available': True}
-                assert 'create your account' in result.stdout and 'open-setup.html' in result.stdout
+                # Completion must point to this exact private, one-use launcher
+                # and promise username/password creation, not a manual code.
+                assert f'Open {state}/open-setup.html on this computer to create your username and password.' in result.stdout
+                assert f'Browser URL (verified responding): {url}/' in result.stdout
+                assert 'Enter the one-time code in the web UI.' not in result.stdout
                 assert (state / 'owner-enrollment.json').exists()
                 assert (state / 'open-setup.html').stat().st_mode & 0o777 == 0o600
 
@@ -993,10 +997,17 @@ def test_downloaded_prepared_release():
         assert not (home / 'pid').exists()
         key = (state / 'key').read_text().strip()
         assert len(key) == 64 and key not in result.stdout + result.stderr
-        before = result.stdout.split('To start Manager in this terminal, run:\n', 1)[1]
-        command = shlex.split(before.splitlines()[0])
+        # Prepared installs must never say the console is already running.
+        # Execute the single actual next-step command and require its exact
+        # selected binary, state and port; no new service manager is involved.
+        assert 'Service not started.' in result.stdout
+        next_steps = [line.removeprefix('Next: ') for line in result.stdout.splitlines() if line.startswith('Next: ')]
+        assert len(next_steps) == 1, result.stdout
+        command = shlex.split(next_steps[0])
         assert command == [str(binary), 'serve', str(state), '--port', str(port)]
         url = f'http://127.0.0.1:{port}'
+        assert f'Browser URL once started: {url}/' in result.stdout
+        assert 'verified responding' not in result.stdout
         request = urllib.request.Request(f'{url}/api/fleet', headers={'Authorization': 'Bearer ' + key})
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         server = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
