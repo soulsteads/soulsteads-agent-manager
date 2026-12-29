@@ -29,7 +29,7 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
-The script selects the latest stable official GitHub release, verifies its published SHA256SUMS and executable version, and includes its license and dependency notices in the private installation directory.
+The script verifies the latest stable release and installs it with its licenses and dependency notices. On a fresh install with a terminal and service manager, press Enter to run in the background. If you decline or install headlessly, the script saves private configuration and prints a command for starting Manager.
 
 - **Architectures:** x86-64 and ARM64.
 - **Linux archive:** the minimum glibc version reported by the selected release (v0.2.0 requires 2.39+).
@@ -44,13 +44,13 @@ the official script and run `bash path/to/install.sh`. `--release` remains
 an explicit latest-stable alias. To select an exact numeric published tag:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --version v0.2.0
+bash install.sh --version v0.2.0
 ```
 
 To build the exact official main revision instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --source
+bash install.sh --source
 ```
 
 Source mode clones the canonical repository in private scratch, checks the
@@ -92,7 +92,7 @@ For a release archive or Debian package, follow the [packaged install guide](pac
 
 An error about the systemd user session means the installer could not reach your user service manager. It has not installed anything at that point. Start a normal login session and try `systemctl --user show -p UnitPath` as the same user. If it still errors, use a machine or session with systemd user services configured for the persistent service.
 
-For a container, SSH-only session or a local trial, use the first-install command with `bash -s -- --prepare` instead of `bash`. This installs the CLI and creates a private local configuration. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
+In a session without a service manager or private terminal, the default installer prepares the CLI and private local configuration. For a local trial without a service, save the installer and run `bash install.sh --prepare`. Run the printed `serve` command to start Manager in that terminal. Open the printed address after startup and follow the sign-in prompt. Ctrl-C stops Manager. Use the same `serve` command to start it again.
 
 On macOS, run the default service installer from Terminal in your logged-in desktop session. The `--prepare` option also works over SSH. To run the console elsewhere, use the [private SSH tunnel](#first-sign-in) from your browser's machine.
 
@@ -101,7 +101,7 @@ On macOS, run the default service installer from Terminal in your logged-in desk
 Prefer just the CLI? The same root installer has an explicit CLI-only mode:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
+bash install.sh --cli-only
 ```
 
 This uses the selected checksum-verified published release, does not create Manager

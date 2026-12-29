@@ -358,6 +358,17 @@ manager_source_artifact() {
 }
 
 
+confirm_service() (
+  local prompt=$1 noninteractive=$2 reply
+  { exec 3<>/dev/tty; } 2>/dev/null || return "$noninteractive"
+  printf '%s [Y/n] ' "$prompt" >&3
+  IFS= read -r reply <&3 || return 1
+  case "$reply" in
+    ''|[yY]|[yY][eE][sS]) return 0 ;;
+    *) return 1 ;;
+  esac
+)
+
 install_manager() (
     set -euo pipefail
     umask 077
@@ -375,9 +386,10 @@ Use --release as the explicit latest-stable alias,
 executable. A saved script never builds the caller’s checkout.
 Use --cli-only to install the selected published executable without configuration
 or a service; SOULSTEADS_BIN_DIR may override its install directory.
-Create private configuration/state in ~/.soulsteads/manager, install commands
-under ~/.soulsteads/bin, and start a per-user service
-on Linux (systemd) or macOS (LaunchAgent). Listens on 127.0.0.1:7810 by default.
+Create private configuration in ~/.soulsteads/manager and install commands under
+~/.soulsteads/bin. A fresh interactive install offers a systemd or LaunchAgent user
+service. Without a terminal or service manager, print the startup command. The
+service listens on 127.0.0.1:7810 by default.
 Use --prepare to print a foreground startup command without registering or
 starting a service.
 Use --require-setup-code on a new install with a build that supports
@@ -396,6 +408,8 @@ HELP
     source_mode=0
     verified_version=''
     prepare=0
+    offer_service=0
+    if (( $# == 0 )); then offer_service=1; fi
     require_setup_code=0
     reuse_state=0
     while (( $# )); do
@@ -520,8 +534,21 @@ HELP
         esac
         [[ ! -e $file && ! -L $file ]] || fail "Refusing to replace $file"
     }
+    if [[ $offer_service == 1 ]]; then
+        manager_available=0
+        if [[ $platform == Linux ]] && systemctl --user show -p UnitPath --value >/dev/null 2>&1; then
+            manager_available=1
+        elif [[ $platform == Darwin ]] && launchctl print "gui/$UID" >/dev/null 2>&1; then
+            manager_available=1
+        fi
+        if [[ $manager_available == 0 ]] || ! confirm_service 'Install and start the Manager user service?' 1; then
+            prepare=1
+        fi
+    fi
     if [[ $prepare == 0 ]]; then service_preflight; fi
-    if ( : >/dev/tcp/127.0.0.1/"$port" ) 2>/dev/null; then fail "Port $port is in use; choose --port PORT."; fi
+    if [[ $prepare == 0 ]] && ( : >/dev/tcp/127.0.0.1/"$port" ) 2>/dev/null; then
+        fail "Port $port is in use; choose --port PORT."
+    fi
 
     release=''
     if [[ -z $binary ]]; then
@@ -960,7 +987,11 @@ manager_after_release() {
     local root="$HOME/.soulsteads/manager"
     if [[ $status == replaced && -f $scratch/manager-running-generation ]]; then
         IFS= read -r generation < "$scratch/manager-running-generation" || return 1
-        platform_restart_upgraded_service soulsteads-agent-manager.service "$binary" "$generation" || return 1
+        if confirm_service 'Restart the running Manager user service?' 0; then
+            platform_restart_upgraded_service soulsteads-agent-manager.service "$binary" "$generation" || return 1
+        else
+            printf '%s\n' 'When ready, restart Manager: systemctl --user try-restart soulsteads-agent-manager.service'
+        fi
     elif [[ $status == replaced ]]; then
         printf '%s\n' 'No service was restarted.'
     fi
