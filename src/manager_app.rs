@@ -79,10 +79,5 @@ pub(crate) fn launch(port: Option<u16>, setup: Option<PathBuf>) -> Result<()> {
     if setup.is_some() && !pending {
         bail!("The private setup launcher is unavailable, expired, or belongs to another port.");
     }
-    crate::product_app::launch(
-        "manager",
-        Some(port),
-        pending.then_some(candidate.as_path()),
-    )?;
-    Ok(())
+    crate::desktop_dispatch::launch(port, pending.then_some(candidate.as_path()), &root)
 }

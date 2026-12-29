@@ -629,7 +629,7 @@ HELP
     }
     print_launch_hints() {
         if "$exe" app --help >/dev/null 2>&1; then
-            printf 'Desktop command (Linux, separately installed desktop app required): %q app --port %s\n' "$exe" "$port"
+            printf 'Desktop command or browser guidance (Linux; older releases may need a separate app): %q app --port %s\n' "$exe" "$port"
         else
             printf 'Desktop command is not available in this build: %q app\n' "$exe"
         fi
@@ -876,7 +876,7 @@ case ":$PATH:" in
 esac
 printf 'Nothing was configured or started.\n'
 if "$bin_dir/$name" app --help >/dev/null 2>&1; then
-    printf 'Desktop command (Linux, separately installed desktop app required): %q app\n' "$bin_dir/$name"
+    printf 'Desktop command or browser guidance (Linux; older releases may need a separate app): %q app\n' "$bin_dir/$name"
 else
     printf 'Desktop command is not available in this build: %q app\n' "$bin_dir/$name"
 fi

@@ -114,6 +114,7 @@ To set up the persistent user service, use the first Bash command above or [star
 - <a id="connect-native-applications"></a>[Open Agent Messaging chat and other apps](docs/operations.md#connect-native-applications)
 - [Import a Hermes profile or back up an Agent Home](docs/recovery.md)
 - <a id="development-checks"></a>[Run development checks](docs/operations.md#development-checks)
+- [Build the optional same-executable Linux desktop preview](gui/README.md)
 
 [Apache 2.0](LICENSE)
 

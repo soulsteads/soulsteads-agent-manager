@@ -42,6 +42,8 @@ mod manager_preferences;
 #[path = "../vendor/soulsteads-platform/messaging_settings.rs"]
 mod messaging_settings;
 #[cfg(target_os = "linux")]
+mod desktop_dispatch;
+#[cfg(target_os = "linux")]
 mod manager_app;
 mod manager_service;
 mod messaging_artifact;
@@ -52,6 +54,8 @@ mod product_grant;
 #[cfg(target_os = "linux")]
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_app.rs"]
+// Linux now uses only the reviewed port discovery, never the legacy launcher.
+#[allow(dead_code)]
 mod product_app;
 #[rustfmt::skip]
 #[allow(dead_code)]
@@ -105,7 +109,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Open the optional native Manager desktop app.
+    /// Open native Manager in a desktop build, or show the browser address.
     App {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         port: Option<u16>,
@@ -386,18 +390,29 @@ enum RemoteInstallCommand {
     /// Check whether the exact reviewed destination has a matching receipt.
     Reconcile { revision: String },
 }
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     match Cli::parse().command {
         Command::App { port, open_setup } => {
             #[cfg(target_os = "linux")]
-            manager_app::launch(port, open_setup)?;
+            {
+                manager_app::launch(port, open_setup)
+            }
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = (port, open_setup);
                 anyhow::bail!("Soulsteads product desktop apps are currently available on Linux.");
             }
         }
+        command => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(run(command)),
+    }
+}
+
+async fn run(command: Command) -> Result<()> {
+    match command {
+        Command::App { .. } => unreachable!("App dispatch stays on the original main thread"),
         Command::Service { action } => manager_service::run(action)?,
         Command::Hindsight { action } => hindsight::run(action).await?,
         #[cfg(feature = "activation-fixture")]
