@@ -982,7 +982,7 @@ manager_after_release() {
             printf '%s\n' 'Next: open the existing service’s configured browser address when ready; inspect systemctl --user status soulsteads-agent-manager.service.'
         fi
     elif [[ ! -e $root && ! -L $root ]]; then
-        printf 'Next: curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --binary %q\n' "$binary"
+        printf 'Save the Manager installer and run: bash install.sh --binary %q\n' "$binary"
     elif [[ $(uname -s) == Linux ]]; then
         printf '%s\n' 'Next: check the existing service with systemctl --user status soulsteads-agent-manager.service; start it only if intended, then open its configured browser address.'
     else
