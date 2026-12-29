@@ -10,6 +10,9 @@ use tempfile::{TempDir, tempdir};
 
 const WHEEL_HASH: &str = "adcb80f7d28a234daa027c2b308b9200ad6b665b67d83d2b8600a95692160ebb";
 const DOTENV_HASH: &str = "073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300";
+const TEST_DB_SCHEME: &str = "postgresql";
+const PREVIEW_DB_USERINFO: &str = "memory:fixture-password";
+const REFUSED_DB_USERINFO: &str = "memory:fixture";
 
 struct Host {
     root: TempDir,
@@ -21,6 +24,13 @@ impl Host {
             fs::create_dir(root.path().join(p)).unwrap();
             fs::set_permissions(root.path().join(p), fs::Permissions::from_mode(0o700)).unwrap();
         }
+        // Preview and refusal tests only need an admitted executable. A distro's
+        // /usr/bin/true may be a symlink, which the installer correctly rejects.
+        private(
+            &root.path().join("test-tool"),
+            "#!/bin/sh\nexit 99\n",
+            0o700,
+        );
         private(
             &root.path().join("bundle/requirements.txt"),
             &format!(
@@ -30,7 +40,9 @@ impl Host {
         );
         private(
             &root.path().join("settings.toml"),
-            "database = 'postgres'\ndatabase_url = 'postgresql://memory:fixture-password@127.0.0.1:5432/memory'\napi_key = 'synthetic-test-token-23'\nllm_provider = 'none'\nembeddings_provider = 'tei'\nembeddings_url = 'http://127.0.0.1:9080'\n",
+            &format!(
+                "database = 'postgres'\ndatabase_url = '{TEST_DB_SCHEME}://{PREVIEW_DB_USERINFO}@127.0.0.1:5432/memory'\napi_key = 'synthetic-test-token-23'\nllm_provider = 'none'\nembeddings_provider = 'tei'\nembeddings_url = 'http://127.0.0.1:9080'\n"
+            ),
             0o600,
         );
         Self { root }
@@ -51,6 +63,8 @@ impl Host {
             .unwrap()
     }
     fn install(&self, extra: &[&str]) -> Output {
+        let tool = self.path("test-tool");
+        let tool = tool.to_str().unwrap();
         self.invoke(
             &[
                 &[
@@ -60,9 +74,9 @@ impl Host {
                     "--settings",
                     self.path("settings.toml").to_str().unwrap(),
                     "--uv",
-                    "/usr/bin/true",
+                    tool,
                     "--python",
-                    "/usr/bin/true",
+                    tool,
                     "--port",
                     "17888",
                 ][..],
@@ -199,9 +213,13 @@ fn refuses_embedded_and_insecure_postgres_before_writing() {
     let accepted = fs::read_to_string(&settings).unwrap();
     let providers = accepted.lines().skip(2).collect::<Vec<_>>().join("\n");
     for db in [
-        "database = 'embedded'",
-        "database = 'postgres'\ndatabase_url = 'postgresql://memory:fixture@db.example/memory'",
-        "database = 'postgres'\ndatabase_url = 'postgresql://memory:fixture@127.0.0.1/memory?host=db.example'",
+        "database = 'embedded'".to_owned(),
+        format!(
+            "database = 'postgres'\ndatabase_url = '{TEST_DB_SCHEME}://{REFUSED_DB_USERINFO}@db.example/memory'"
+        ),
+        format!(
+            "database = 'postgres'\ndatabase_url = '{TEST_DB_SCHEME}://{REFUSED_DB_USERINFO}@127.0.0.1/memory?host=db.example'"
+        ),
     ] {
         private(&settings, &format!("{db}\n{providers}\n"), 0o600);
         let refused = host.install(&[]);
