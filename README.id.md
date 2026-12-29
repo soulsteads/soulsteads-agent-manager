@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 Terjemahan ini membantu pembacaan; README berbahasa Inggris adalah versi acuan. Dokumentasi dan antarmuka mungkin masih berbahasa Inggris.
 
@@ -84,12 +84,6 @@ Buka alamat yang ditampilkan dengan browser pada mesin yang sama, kemudian ikuti
 Lihat [masuk pertama dan akses jarak jauh](docs/service.md#first-sign-in) untuk informasi lebih lanjut.
 
 **Konfirmasi keberhasilan pertama:** masuk, buka **Machines**, dan cari **local** beserta sumber daya **console**. Ini memastikan konsol berjalan, bukan memastikan bahwa agen telah terdaftar atau siap.
-
-**Instal CLI saja** jika Anda belum ingin memulai layanan. Bash mengunduh rilis stabil resmi terbaru tanpa checkout repositori atau kompiler. Homebrew dapat menetapkan versi yang berbeda:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 Ikuti petunjuk PATH yang ditampilkan jika diperlukan. Atau, instal dengan Homebrew:
 

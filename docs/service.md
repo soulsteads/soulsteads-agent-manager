@@ -17,6 +17,9 @@ The standalone installer downloads a pinned **v0.2.0 executable**. The installed
 
 ## First install
 
+Run the optional `bash install.sh` commands from a checkout of this
+repository. The standard installer needs no extra arguments.
+
 ### Before you begin
 
 - Run the installer as your own user, without `sudo`.
@@ -44,13 +47,13 @@ the official script and run `bash path/to/install.sh`. `--release` remains
 an explicit latest-stable alias. To select an exact numeric published tag:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --version v0.2.0
+bash install.sh --version v0.2.0
 ```
 
 To build the exact official main revision instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --source
+bash install.sh --source
 ```
 
 Source mode clones the canonical repository in private scratch, checks the
@@ -92,7 +95,7 @@ On macOS, run the default service installer from Terminal in your logged-in desk
 Prefer just the CLI? The same root installer has an explicit CLI-only mode:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
+bash install.sh --cli-only
 ```
 
 This uses the selected checksum-verified published release, does not create Manager

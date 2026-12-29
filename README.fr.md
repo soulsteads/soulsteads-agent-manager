@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 Cette traduction facilite la lecture ; le README anglais fait foi. La documentation et l’interface peuvent être en anglais.
 
@@ -84,12 +84,6 @@ Ouvrez l’adresse affichée dans un navigateur sur la même machine, puis suive
 Pour plus de détails, consultez [première connexion et accès distant](docs/service.md#first-sign-in).
 
 **Première vérification réussie :** connectez-vous, ouvrez **Machines** et recherchez **local** avec sa ressource **console**. Cela confirme que la console fonctionne, et non qu’un agent est inscrit ou opérationnel.
-
-**Installez uniquement la CLI** si vous ne souhaitez pas encore démarrer de service. Bash télécharge la dernière version stable officielle, sans copie du dépôt ni compilateur. Homebrew peut épingler une autre version :
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 Suivez les instructions PATH affichées si nécessaire. Vous pouvez aussi installer avec Homebrew :
 

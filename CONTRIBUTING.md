@@ -39,7 +39,7 @@ You don’t need to run the whole CI matrix for a first PR. If you couldn’t ru
 ## Maintain the standalone installer
 
 The root Bash installer is self-contained. The three marked shared functions
-come from [the reviewed Platform commit](https://github.com/soulsteads/soulsteads-platform/tree/3e17c0f9440ac65643f5184431249c865fe5781a),
+come from [the reviewed Platform commit](https://github.com/soulsteads/soulsteads-platform/tree/3e17c0f9440a),
 independently of Manager's runtime Platform gitlink. They are embedded once;
 no additional fragment files are distributed here.
 
@@ -47,8 +47,8 @@ From a reviewed Platform checkout, export the exact source components into a
 new output directory and verify the source manifest:
 
 ```sh
-python3 -B tooling/component_bundle.py export --source . --commit 3e17c0f9440ac65643f5184431249c865fe5781a --component installer-release-resolver --component installer-source-checkout --component installer-version-probe --output /tmp/manager-installer-fragments
-python3 -B tooling/component_bundle.py verify --bundle /tmp/manager-installer-fragments --commit 3e17c0f9440ac65643f5184431249c865fe5781a --manifest-sha256 435a446300086e3c74dff19b94cedf01ba14d19d6f3e67b17102b3a5480a1084
+python3 -B tooling/component_bundle.py export --source . --commit "$(git rev-parse --verify 3e17c0f9440a^{commit})" --component installer-release-resolver --component installer-source-checkout --component installer-version-probe --output /tmp/manager-installer-fragments
+python3 -B tooling/component_bundle.py verify --bundle /tmp/manager-installer-fragments --commit "$(git rev-parse --verify 3e17c0f9440a^{commit})" --manifest-sha256 "${REVIEWED_MANIFEST_SHA256:?Set the independently reviewed manifest digest}"
 ```
 
 Reproduce the three marked blocks in `install.sh` from the matching files

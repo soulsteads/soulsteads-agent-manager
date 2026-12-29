@@ -2,7 +2,7 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-<!-- English source: README.md at 7d47eb569e73af16c2db87c9ba54f5eebc7790c2 (blob 698930abf7d823b48f1f34e1161d39aff0029375). -->
+<!-- English source: README.md at 7d47eb569e73 (blob 698930abf7d8). -->
 
 本译文仅用于阅读参考；英文 README 为权威版本。文档及实际界面可能仍为英文。
 
@@ -84,12 +84,6 @@ curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager
 更多详情见[首次登录和远程访问](docs/service.md#first-sign-in)。
 
 **首次确认成功：** 登录后打开 **Machines**，寻找 **local** 及其 **console** 资源。这只能确认控制台正在运行，不能证明智能体已登记或就绪。
-
-如果暂时不想启动服务，可以**只安装 CLI**。Bash 会下载最新官方稳定版，无需克隆代码库或安装编译器。Homebrew 可能固定在其他版本：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash -s -- --cli-only
-```
 
 如有需要，按打印的 PATH 提示操作。也可以使用 Homebrew 安装：
 

@@ -124,7 +124,7 @@ origin = "https://vault.example.com"
 address = "192.0.2.10"
 account_id = "65bf2f7c-f208-4b09-80ad-6c8ce643ec1c"
 cli = "/owner/bin/bw"
-cli_sha256 = "35b8adf1738aae8a3887513617855cd6fde7396770e073b1d85018fd52edad26"
+cli_sha256 = "REPLACE_WITH_VERIFIED_SHA256"
 # Include only for a self-hosted instance whose CA requires explicit trust.
 # ca_file = "/owner/ca/vault-ca.pem"
 

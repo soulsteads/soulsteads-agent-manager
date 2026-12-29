@@ -307,11 +307,10 @@ ROUTER='/absolute/receipt/install_directory/soulsteads-router'
 Expect `soulsteads-router 0.4.0`. If this differs or the file is unavailable,
 return to Software and check the matching receipt. Do not use a different
 binary from PATH. [Review the v0.4.0 setup script](https://github.com/soulsteads/soulsteads-model-router/blob/v0.4.0/install.sh),
-then, with Bash and Python 3 installed, use that tagged script and your
+save it as `router-setup.sh`, then use Bash and Python 3 with your
 absolute binary path. Use a new state directory with an existing parent:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-model-router/v0.4.0/install.sh -o router-setup.sh
 bash router-setup.sh --binary "$ROUTER" --upstream http://127.0.0.1:8000/v1 \
   --model YOUR_MODEL_ID --context 8192 --state "$HOME/router-first-run"
 ```

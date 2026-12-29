@@ -11,12 +11,12 @@ Automatic sync and backup are different plugins and are not included.
 ## Prepare the owner grant
 
 1. As the owner on the machine that runs the profile, place the official
-   [v0.3.0 plugin files](https://github.com/soulsteads/soulsteads-agent-skillstore/tree/76e5f0c764350fbe12910488490e79de1abababf/plugins/skillstore)
+   [v0.3.0 plugin files](https://github.com/soulsteads/soulsteads-agent-skillstore/tree/76e5f0c76435/plugins/skillstore)
    in a private physical directory outside the Hermes root. Do not use
    symlinks; the helper accepts only the two pinned SHA-256 values below
    and copies just those files:
-   - `plugin.yaml`: `f44fb03b84880b0396f25229f9f7eb7dd174d5132ac361e02b67b79ae6605fb5`
-   - `__init__.py`: `80eca20b362594077c49c0ed36fbbeecc57ad1d95db0d1ff1403444bc7c0cbf1`
+   - `plugin.yaml`: `f44fb03b8488…`
+   - `__init__.py`: `80eca20b3625…`
 2. Confirm that the profile is already registered exactly once from an
    approved Hermes root. Its existing `plugins/` directory and
    `config.yaml` must be physical and writable only by the profile owner.
@@ -64,3 +64,5 @@ the plugin in Hermes; follow the
 Use a Skillstore client from the same release, keep private registry tokens
 on that profile's host, and leave `agent_install: false` unless deliberately
 granting the agent install permission. No credentials go in Agent Manager.
+
+[Full verification digests](../verification-digests.tsv) are indexed by the prefixes shown here.
