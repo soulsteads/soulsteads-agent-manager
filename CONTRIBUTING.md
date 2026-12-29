@@ -57,15 +57,17 @@ and the actual installer smoke to qualify changed installer source.
 
 ## Validate a release candidate
 
-Routine PRs and pushes to `main` run native checks on Linux and Apple Silicon.
-[Manager installer smoke](.github/workflows/installer-smoke.yml) runs on both
+Routine PRs and pushes to `main` run Linux native checks automatically.
+[Manager installer smoke](.github/workflows/installer-smoke.yml) runs on Linux
 when the formula, installer, test, workflow, or tested install instructions change.
 It tests the candidate's install entry points against the published release they
 reference; it does not install a newly built candidate package.
 
-Before publishing, dispatch **Manager installer smoke** and
-[Manager native packages](.github/workflows/release-package.yml) on the intended
-release-candidate ref. Verify that both runs report the intended commit and pass.
+For deliberate macOS qualification, manually run **CI** and **Manager installer
+smoke** on the intended candidate ref. These manual runs include Linux and
+macOS. Before publishing, also dispatch [Manager native packages](.github/workflows/release-package.yml)
+on the intended release-candidate ref. Verify that all runs report the intended
+commit and pass.
 Use the `manager-release-assets` artifact from the successful package run: its
 collector requires both Linux architectures and both Mac architectures (Apple
 Silicon and Intel). Neither workflow publishes a release.
