@@ -73,6 +73,10 @@ Wenn dein Agent für Release Notes auf einem Laborrechner arbeitet, sein Chat un
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Führe denselben Befehl erneut aus, um die bestehende CLI unter `~/.soulsteads/bin` zu aktualisieren. Die vorhandene Konfiguration bleibt erhalten; ein gestoppter Dienst wird nicht gestartet.
+
+[v0.3.0](docs/service.md#create-your-first-owner): Unterstützte Builds bieten die private Einrichtung mit Benutzername und Passwort; die Anleitung erklärt den lokalen Terminalpfad für SSH.
+
 Für eine genaue veröffentlichte Version oder einen Build von offiziellem main siehe [Installationsmodi](docs/service.md#choose-what-to-install).
 
 Öffne die ausgegebene Adresse im Browser auf demselben Rechner und folge der sichtbaren Aufforderung:

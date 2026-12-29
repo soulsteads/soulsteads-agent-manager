@@ -69,14 +69,17 @@ Install the latest stable official release, verify its published checksums, and 
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Rerun the same command to update the existing CLI in `~/.soulsteads/bin` without recreating your private configuration. Only a matching running Linux user service is restarted; a stopped service stays stopped.
+
 To select an exact released version or build official main, see [installation modes](docs/service.md#choose-what-to-install).
 
 To install an explicitly selected prerelease before all platforms are published, use `--version vX.Y.Z` with `jq` installed. The selected archive must be available and checksum-verified; the default stable installer still requires a complete release.
 
 Open the printed address in a browser on the same machine and follow the prompt you see:
 
+- **Username and password (v0.3.0 and supporting builds):** open the private setup launcher printed by the installer to create your first owner account. On SSH or without a local browser, [create the owner in a private host terminal](docs/service.md#create-your-first-owner), then sign in normally. No manually entered enrollment code is needed for either path.
 - **Access key:** Use the private key at the path printed by the installer. Keep it private. This is the prompt on a fresh install of release v0.2.0.
-- **One-time enrollment code:** On the Manager host, run the command printed by the installer. In the browser, enter the code, create your owner login, and sign in with your username and password. Save the password in a password manager: password reset and rotation are not yet provided for this login.
+- **Optional one-time enrollment code:** If you explicitly choose code-based setup, on the Manager host, run the command printed by the installer. In the browser, enter the code, create your owner login, and sign in with your username and password. Save the password in a password manager: password reset and rotation are not yet provided for this login.
 - **Private setup key:** If an older installation shows this prompt, follow the [first sign-in guide](docs/service.md#first-sign-in) to set up your account.
 
 See [first sign-in and remote access](docs/service.md#first-sign-in) for more details.

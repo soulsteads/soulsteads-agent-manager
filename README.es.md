@@ -73,6 +73,10 @@ Abre un agente para ver sus recursos registrados agrupados por máquina. Este ej
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Vuelve a ejecutar el mismo comando para actualizar la CLI de `~/.soulsteads/bin`. Se conserva la configuración existente y no se inicia un servicio detenido.
+
+[v0.3.0](docs/service.md#create-your-first-owner): Las versiones compatibles permiten configurar el primer usuario con nombre de usuario y contraseña; la guía explica la opción de terminal privada para SSH.
+
 Para seleccionar una versión publicada exacta o compilar la rama main oficial, consulta [los modos de instalación](docs/service.md#choose-what-to-install).
 
 Abre en un navegador de la misma máquina la dirección que se muestra y sigue las indicaciones que veas:

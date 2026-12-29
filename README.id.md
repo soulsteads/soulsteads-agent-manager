@@ -73,6 +73,10 @@ Buka agen untuk melihat sumber daya terdaftar yang dikelompokkan berdasarkan mes
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+Jalankan kembali perintah yang sama untuk memperbarui CLI di `~/.soulsteads/bin`. Konfigurasi yang sudah ada dipertahankan; layanan yang berhenti tidak dijalankan.
+
+[v0.3.0](docs/service.md#create-your-first-owner): Build yang mendukung menyediakan penyiapan pemilik pertama dengan nama pengguna dan kata sandi; panduan menjelaskan jalur terminal privat untuk SSH.
+
 Untuk memilih versi rilis yang tepat atau membangun main resmi, lihat [mode instalasi](docs/service.md#choose-what-to-install).
 
 Buka alamat yang ditampilkan dengan browser pada mesin yang sama, kemudian ikuti petunjuk yang terlihat:

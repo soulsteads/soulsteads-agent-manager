@@ -61,8 +61,17 @@ own reviewed local checkout, run its `./build.sh --install-dir PATH` and
 pass the resulting absolute executable to the service installer with
 `--binary`.
 
-The default mode continues to start the private user service after its
-preflight. To build or install only the executable, put `--cli-only` first,
+On a fresh installation, the default starts the private user service after
+preflight. Rerunning the plain installer or selecting an exact released version
+updates the existing canonical CLI without rerunning configuration, retaining
+old executable copies, or starting a stopped service. On Linux it uses the
+existing user service only if its configured executable and running process
+match that CLI; it verifies the new executable after a restart. A restart can
+briefly interrupt the console. Other services, including launchd on macOS, are
+not automatically restarted. If the service is stopped, start it explicitly.
+A custom destination, source build, or explicit `--binary`/`--reuse-state`
+continues to refuse a different existing executable. An identical release is a
+no-op. An older release is only a binary rollback, not a state rollback. To build or install only the executable, put `--cli-only` first,
 followed by an optional `--version vX.Y.Z` or `--source`. Use
 `--cli-only --dry-run` to resolve the release or source revision without
 installing anything. `--prepare` remains the service configuration mode
@@ -131,7 +140,7 @@ On a build with `service` commands, manage the installed user service with `soul
 
 ## First sign-in
 
-1. If the installer prints a private `open-setup.html` path, open that file on the Manager host to create the first username and password. The launcher expires after 15 minutes and can be used once. If it expires, use the enrollment code method below. Otherwise open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
+1. If the installer prints a private `open-setup.html` path, open that file on the Manager host to create the first username and password. The launcher expires after 15 minutes and can be used once. If it expires or you are using SSH, create the owner on the private host terminal with `account-setup` below. Otherwise open the printed address, normally `http://127.0.0.1:7810/`, in a browser on the Manager host.
 2. From another computer, use a private SSH tunnel first. For the default port, run `ssh -N -L 7810:127.0.0.1:7810 user@manager-host` on your computer, then open the same address in your browser. Replace `user@manager-host` with your own SSH destination. If you chose another port during install, use that port throughout.
 
 ### Choose the setup method your build actually offers
@@ -142,7 +151,7 @@ Look at the sign-in page and the installer’s printed instructions. Current sou
 | --- | --- |
 | **Private setup launcher** — a new local install on a build with `account-local-setup` | Open the printed `open-setup.html` file on the Manager host; create a username and password, then sign in. |
 | **Access key** — the published v0.2.0 executable, including a fresh install | In a private terminal, locate the key file at the exact printed path and enter its contents in the console. No enrollment or owner-account command exists in this binary. |
-| **One-time enrollment code** — a build with `account-enrollment` | [Create your first owner](#create-your-first-owner). |
+| **Optional one-time enrollment code** — a build with `account-enrollment` | Use the explicit code flow below only if you chose it. |
 | **Private setup key** — a build with the earlier owner setup flow | Follow the printed key/owner instructions, or use `account-setup` if that build provides it. |
 | **Username and password** — a build with an enrolled owner | Sign in with your existing account. |
 
@@ -150,7 +159,22 @@ Do not run a command from a different build to bypass its sign-in. Never put an 
 
 ### Create your first owner
 
-Use this path when the installed build supports `account-enrollment`, including when a local setup launcher expires. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use `--source` to build official main, or select a compatible explicitly built CLI with `--binary`. The v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
+With a supporting build such as v0.3.0, run the following on the Manager host
+in a private interactive terminal after the installer has prepared its state:
+
+```sh
+~/.soulsteads/bin/soulsteads-agent-manager account-setup ~/.soulsteads/manager
+```
+
+Use the actual installed paths if different. Enter your username, password and
+password confirmation. Existing owners cannot be replaced. Sign in normally
+at the configured browser address; no enrollment code field is required.
+The published v0.2.0 CLI has no owner account command and still requires its
+private access key.
+
+#### Optional manually entered enrollment code
+
+Use this alternate path only when you explicitly choose code-based enrollment and the installed build supports `account-enrollment`. To require a code on a new install, pass `--require-setup-code` to the installer. If the selected CLI lacks that command, setup stops before installing a service or creating a key. Use `--source` to build official main, or select a compatible explicitly built CLI with `--binary`. The v0.2.0 release only supports a key. For an existing installation, `--reuse-state` preserves its sign-in method.
 
 To issue a code, use the executable and private state directory printed on the Manager host.
 

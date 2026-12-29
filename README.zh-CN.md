@@ -73,6 +73,10 @@ Agent Manager 为团队提供自托管的 Web 控制台，用于查看跨机器�
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-manager/main/install.sh | bash
 ```
 
+再次运行同一命令即可更新 `~/.soulsteads/bin` 中已有的 CLI。现有配置会保留，不会启动已停止的服务。
+
+[v0.3.0](docs/service.md#create-your-first-owner): 支持该功能的版本可使用用户名和密码创建首个账户；指南说明通过 SSH 使用私密终端完成设置的方法。
+
 若要选择指定的发布版本或构建官方 main，请参阅[安装模式](docs/service.md#choose-what-to-install)。
 
 在同一台机器上，用浏览器打开安装器打印的地址，并根据看到的提示操作：
