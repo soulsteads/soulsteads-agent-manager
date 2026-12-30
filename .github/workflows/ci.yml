@@ -177,6 +177,23 @@ jobs:
           grep -Fx '# pass 1' agents.log
           node --test --test-reporter=tap --test-name-pattern '^(Manager registration produces a TCP-only policy the real node accepts|add to an installed machine without repeating its node or machine identity)$' "$checkout/tests/setup.cjs" | tee setup.log
           grep -Fx '# pass 2' setup.log
+      - name: Verify read-only container discovery refresh in Chromium
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/manager-browser/node_modules"
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          export MANAGER_BIN="$(realpath target/debug/soulsteads-agent-manager)"
+          test -x "$CHROMIUM" && test -x "$MANAGER_BIN"
+          checkout="$PWD"
+          fixture=$(mktemp -d "$RUNNER_TEMP/manager-discovery.XXXXXXXX")
+          trap 'rm -rf -- "$fixture"' EXIT
+          export TMPDIR="$fixture"
+          cd "$fixture"
+          node --test --test-reporter=tap --test-name-pattern '^automatic discovery refreshes visible inventory and keeps grants scoped$' "$checkout/tests/containers.cjs" | tee containers.log
+          grep -E '^ok [0-9]+ - automatic discovery refreshes visible inventory and keeps grants scoped$' containers.log
+          grep -Fx '# pass 1' containers.log
       - name: Verify Software and SSH Workboard recovery in Chromium
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
