@@ -6,6 +6,12 @@ Use **Containers** to inspect Docker inventory on enrolled machines. Start with 
 - Open a container to see its owner, full copyable ID, image ID, health and lifecycle timestamps.
 - Expand **Machine coverage** to see when each engine was checked.
 
+Manager discovers created, running and stopped containers when you open the
+page. Set **Automatic inventory refresh in seconds** in Manager product
+settings to keep the visible list current. Zero disables polling. Automatic
+reads wait for confirmations and pending actions. Use **Refresh** for an
+immediate check. Discovery never grants control over a new ID.
+
 Manager shows up to the latest 200 containers per machine and reports incomplete results. Last known readings are read only.
 
 ## Enroll one engine on an existing machine

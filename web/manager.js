@@ -3607,9 +3607,9 @@
   restoreRoute(history.state);
   setInterval(() => {
     if ($("shell").hidden || busy) return;
+    if (tab === "Containers") { containers.tick(autoRefreshSeconds); return; }
     if (autoRefreshSeconds && readAt && Date.now() - readAt >= autoRefreshSeconds * 1000 && !["Settings", "Product settings", "Setup", "Vault"].includes(tab)) { void refresh(); return; }
     if (tab === "Storage") { storage.tick(); return; }
-    if (tab === "Containers") { containers.tick(); return; }
     const updated = formatReadTime();
     if ($("time").textContent !== updated) $("time").textContent = updated;
   }, 5000);

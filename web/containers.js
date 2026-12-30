@@ -136,6 +136,7 @@ function containerView(root, hooks) {
   let request = 0;
   let session = 0;
   let aging = "";
+  let checkedAt = 0;
   let announcement = "";
 
   for (const control of [query, group, machine, state, access]) {
@@ -658,6 +659,7 @@ function containerView(root, hooks) {
       if (sequence === request) {
         loading = false;
         loaded = true;
+        checkedAt = performance.now();
         render();
       }
     }
@@ -718,7 +720,12 @@ function containerView(root, hooks) {
       }
       if (open) void refresh();
     },
-    tick() {
+    tick(intervalSeconds) {
+      if (open && loaded && intervalSeconds > 0 && !document.hidden && !loading &&
+          !modal.open && !pending.size && performance.now() - checkedAt >= intervalSeconds * 1000) {
+        void refresh();
+        return;
+      }
       const snapshot = machines.filter(ready).map((entry) => entry.node).join(" ");
       if (snapshot === aging) return;
       aging = snapshot;
