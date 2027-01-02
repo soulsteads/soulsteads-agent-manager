@@ -81,12 +81,14 @@ async function withFleet(run, { scale = false, messagingBin = null, fresh = fals
       const state = path.join(root, "messaging-state");
       for (const dir of [work, state, path.join(state, "research"), path.join(state, "build")])
         fs.mkdirSync(dir, { mode: 0o700 });
-      const manifest = path.join(root, "messaging.json");
+      // Messaging locks the manifest directory. Manager needs its own root for the journal.
+      const manifest = path.join(root, "messaging", "messaging.json");
+      fs.mkdirSync(path.dirname(manifest), { mode: 0o700 });
       const witness = path.join(root, "backend-invoked");
       const backend = path.join(root, "unwanted-backend");
       write("unwanted-backend", `#!/bin/sh\n: > "${witness}"\nexit 3\n`);
       fs.chmodSync(backend, 0o700);
-      write("messaging.json", JSON.stringify({
+      write(path.relative(root, manifest), JSON.stringify({
         stateDir: state,
         agents: ["research", "build"].map((id) => ({ id, config: { acp: { command: backend, args: [] } } })),
         privateWorkspace: {
