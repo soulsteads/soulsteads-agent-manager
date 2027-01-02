@@ -11,7 +11,7 @@ publish = false
 
 [features]
 default = ["vault"]
-vault = ["dep:age", "dep:ssh-key"]
+vault = ["dep:age", "dep:ssh-key", "dep:rand_core"]
 # Pure opt-in binary test fixture; no production module registration.
 readiness-projection-pilot = []
 # Explicit integration fixture only. The shim path is fixed at compile time.
@@ -30,7 +30,8 @@ jsonwebtoken = { version = "9.3", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json","rustls-tls"] }
 age = { version = "=0.13.0", default-features = false, optional = true }
 base64 = "0.23"
-ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "ecdsa"], optional = true }
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "ecdsa", "ed25519"], optional = true }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 anyhow = "1"
 argon2 = "0.5"
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
@@ -51,7 +52,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 subtle = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util", "time", "net", "sync"] }
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "process", "io-util", "time", "net", "sync"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = "0.25"
 url = { version = "2", features = ["serde"] }

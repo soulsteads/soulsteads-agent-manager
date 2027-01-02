@@ -197,6 +197,8 @@ function createManagerVault(section, {api, refreshFleet}) {
     unlock: "Vault unlocked.",
     lock: "Vault locked. Vault-backed SSH access ended.",
     add: "Credential added.",
+    generate_ssh: "Dedicated SSH key created. Review its machine binding below.",
+    prepare_host: "Restricted SSH inventory verified. Open Software to review staged packages.",
     rotate: "Credential rotated.",
     delete: "Credential deleted.",
     bind_ssh: "SSH binding approved.",
@@ -205,6 +207,16 @@ function createManagerVault(section, {api, refreshFleet}) {
 
   function failure(body, error) {
     const code = error?.message;
+    if (body?.op === "prepare_host" && draft && ["400", "424", "502", "504"].includes(code)) {
+      draft.error.textContent = ({
+        "400": "Use a different authorized setup key and verify the host identity.",
+        "424": "Manager could not verify a package download. Check HTTPS access and try again.",
+        "502": "Setup could not be confirmed. Inspect the target before retrying: its helper, policy, archives or restricted login may already have changed.",
+        "504": "The restricted inventory check failed. Refresh Machines and verify the host’s SSH policy before retrying.",
+      })[code];
+      draft.first.focus();
+      return false;
+    }
     if (!body || !["400", "403", "422", "429"].includes(code)) clearInterval(timer);
     if (code === "423") {
       closeDraft();
@@ -259,8 +271,12 @@ function createManagerVault(section, {api, refreshFleet}) {
     const started = performance.now();
     clearSecrets();
     if (draft) draft.error.textContent = "";
-    announce(body ? "Saving change…" : priorStatus === "loading" ? "" : "Checking vault status…");
-    const request = Promise.resolve().then(() => api(body));
+    announce(body?.op === "prepare_host" ? "Preparing the SSH host and checking restricted access…" : body ? "Saving change…" : priorStatus === "loading" ? "" : "Checking vault status…");
+    const request = Promise.resolve().then(() => {
+      const pending = api(body);
+      if (body?.op === "prepare_host") delete body.setup_key;
+      return pending;
+    });
     const task = request.then(next => {
       if (session === identity && body) updateFleet();
       if (!visible || stamp !== epoch) return;
@@ -268,7 +284,10 @@ function createManagerVault(section, {api, refreshFleet}) {
       accept(next, performance.now() - started);
       closeDraft();
       if (next.status !== "unlocked" || status === "unlocked") {
-        announce(body ? confirmations[body.op] : priorStatus === "loading" ? "" : "Vault status updated.");
+        const message = body?.op === "prepare_host" && body.docker
+          ? confirmations.prepare_host + " Check Containers for Docker availability and inventory."
+          : body ? confirmations[body.op] : priorStatus === "loading" ? "" : "Vault status updated.";
+        announce(message);
       }
       render();
       if (!body && priorStatus !== status) updateFleet();
@@ -422,11 +441,17 @@ function createManagerVault(section, {api, refreshFleet}) {
     const label = input("vault-credential-label", "text");
     const type = el("select");
     type.id = "vault-kind";
-    type.append(new Option("API secret", "api_secret"), new Option("SSH private key", SSH));
+    type.append(new Option("API secret", "api_secret"), new Option("SSH private key", SSH),
+      new Option("Generate a dedicated SSH key", "generate_ssh"));
     const slot = el("div");
     let editor = null;
     function pickEditor() {
       editor?.clear();
+      if (type.value === "generate_ssh") {
+        editor = null;
+        slot.replaceChildren(el("p", "Manager generates an Ed25519 key inside Vault. Use it for one machine only.", "vault-hint"));
+        return;
+      }
       editor = credentialInput(type.value, "vault-new-secret");
       slot.replaceChildren(editor.field);
     }
@@ -438,7 +463,7 @@ function createManagerVault(section, {api, refreshFleet}) {
       action: "Save credential",
       fields: [field("Credential name", label), field("Credential type", type), slot],
       focus: label,
-      clear: () => editor.clear(),
+      clear: () => editor?.clear(),
       ssh: () => type.value === SSH,
       payload: error => {
         const name = label.value.trim();
@@ -447,6 +472,7 @@ function createManagerVault(section, {api, refreshFleet}) {
           label.focus();
           return null;
         }
+        if (type.value === "generate_ssh") return {op: "generate_ssh", label: name};
         const secret = checkedSecret(editor, error);
         return secret ? {op: "add", kind: type.value, label: name, secret} : null;
       },
@@ -502,7 +528,7 @@ function createManagerVault(section, {api, refreshFleet}) {
     const confirm = input("vault-bind-confirm", "checkbox");
     openDraft(opener, {
       title: "Approve SSH binding",
-      description: `Allow this key for ${target.machine} at ${targetIdentity(target)} using the configured host-key pin. The public key must already be authorized on the target.`,
+      description: `Allow this key for ${target.machine} at ${targetIdentity(target)} using the configured host-key pin. For a new Linux host, use Prepare host after approval to authorize the dedicated public key.`,
       action: "Approve SSH binding",
       fields: [
         field("SSH credential", select), details,
@@ -513,6 +539,65 @@ function createManagerVault(section, {api, refreshFleet}) {
       payload: () => {
         const key = keys.find(entry => entry.id === select.value);
         return key ? {op: "bind_ssh", machine: target.machine, id: key.id, revision: key.revision} : null;
+      },
+    });
+  }
+
+  function openSetup(opener, target, key) {
+    const editor = credentialInput(SSH, "vault-setup-key");
+    const confirm = input("vault-setup-confirm", "checkbox");
+    const packages = el("details");
+    packages.append(el("summary", "Stage optional packages"),
+      el("p", "Choose packages during initial setup. To retry, select the same packages. Manager downloads pinned archives and grants installation for the selected products only. Manager also observes the selected binary paths except ACP and Computer. Confirm each installation later in Software.", "vault-hint"));
+    const choices = new Map();
+    for (const [name, version] of target.packages) {
+      const box = input("setup-" + name, "checkbox");
+      box.required = false;
+      choices.set(name, box);
+      packages.append(block("label", "vault-confirm", box, el("span", name + " " + version)));
+    }
+    const docker = el("select");
+    docker.id = "setup-docker";
+    docker.append(new Option("Off", ""), new Option("Rootless · /run/user/<uid>/docker.sock", "rootless"),
+      new Option("System · /run/docker.sock", "system"));
+    docker.addEventListener("change", () => { confirm.checked = false; });
+    const service = input("setup-workboard-service", "checkbox");
+    service.required = false;
+    service.disabled = true;
+    const workboard = choices.get("workboard");
+    workboard?.addEventListener("change", () => {
+      service.disabled = !workboard.checked;
+      if (service.disabled) service.checked = false;
+    });
+    packages.addEventListener("change", () => { confirm.checked = false; });
+    packages.append(block("label", "vault-confirm", service,
+      el("span", "Prepare a Workboard user service (optional)")),
+      el("p", "Creates ~/.config/systemd/user/soulsteads-managed-workboard.service and observes the unit and 127.0.0.1:7878. You still need to install Workboard, initialize the board and start the service separately. Manager leaves service controls off.", "vault-hint"));
+    openDraft(opener, {
+      title: "Prepare SSH host",
+      description: "Use an existing non-root login on a Linux host matching this Manager’s architecture. Manager installs its helper under ~/.soulsteads-node and adds the dedicated key to authorized_keys with a forced command. No service is started.",
+      action: "Install restricted helper",
+      fields: [
+        block("dl", "vault-facts",
+          note("Machine", target.machine + " · " + targetIdentity(target), true),
+          note("Host-key fingerprint", target.host_fingerprint, true),
+          note("Dedicated key", key.fingerprint, true),
+          note("Access", "Manager " + target.helper_version + " · no service controls", true)),
+        packages,
+        field("Docker discovery", docker, "Read-only inventory. Choose an engine the SSH account can already access. No container controls are granted."),
+        el("p", "Paste the existing login key for this setup only. Use a trusted private connection. Manager does not store the setup key. Keep the dedicated key separate.", "vault-hint"),
+        editor.field,
+        block("label", "vault-confirm", confirm, el("span", "I verified this host and approve the listed changes.")),
+      ],
+      focus: editor.control,
+      clear: editor.clear,
+      payload: error => {
+        const secret = checkedSecret(editor, error);
+        return secret && confirm.checked ? {op: "prepare_host", machine: target.machine,
+          revision: target.revision, credential_revision: key.revision,
+          host_fingerprint: target.host_fingerprint, setup_key: secret,
+          workboard_service: service.checked, docker: docker.value || null,
+          packages: [...choices].filter(([, control]) => control.checked).map(([name]) => name)} : null;
       },
     });
   }
@@ -584,6 +669,9 @@ function createManagerVault(section, {api, refreshFleet}) {
       row.append(el("p", identity
         ? "Vault-backed SSH is blocked for this approval. Revoke it and review the current identity before approving again."
         : "This machine is no longer configured for vault-backed SSH. Revoke its previous approval.", "vault-hint"));
+    }
+    if (bound && identity && key && target.helper_version && target.user !== "root" && !target.policy_changed) {
+      row.append(button("Prepare host", opener => openSetup(opener, target, key), "vault-primary", "setup-" + target.machine));
     }
     if (bound) {
       row.append(block("div", "vault-actions", button("Revoke binding", opener => openUnbind(opener, target),

@@ -186,6 +186,83 @@ fn native_owner(app: &App, headers: &axum::http::HeaderMap) -> Result<owner::Ses
     Ok(token)
 }
 
+#[cfg(feature = "vault")]
+async fn while_host_setup_owner<T>(
+    active: impl Fn() -> bool,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, Code> {
+    if !active() {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let revoked = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if !active() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        () = revoked => Err(Code::UNAUTHORIZED),
+        value = work => if active() { Ok(value) } else { Err(Code::UNAUTHORIZED) },
+    }
+}
+
+#[cfg(all(test, feature = "vault"))]
+#[tokio::test]
+async fn host_setup_drops_pending_work_when_the_owner_signs_out() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::Duration;
+
+    struct DropWitness(Arc<AtomicBool>);
+    impl Drop for DropWitness {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let sessions = Mutex::new(owner::Sessions::default());
+    let token = sessions
+        .lock()
+        .unwrap()
+        .issue(owner::Setup::Account, owner::Transport::Browser);
+    let active = || {
+        sessions
+            .lock()
+            .unwrap()
+            .active(&token, owner::Setup::Account)
+    };
+    assert_eq!(while_host_setup_owner(active, async { 7 }).await, Ok(7));
+    let (started, wait) = tokio::sync::oneshot::channel();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let work = while_host_setup_owner(active, async {
+        let _witness = DropWitness(dropped.clone());
+        started.send(()).unwrap();
+        std::future::pending::<()>().await;
+    });
+    let logout = async {
+        wait.await.unwrap();
+        sessions.lock().unwrap().revoke(&token);
+    };
+    let (outcome, ()) =
+        tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(work, logout) })
+            .await
+            .unwrap();
+    assert_eq!(outcome, Err(Code::UNAUTHORIZED));
+    assert!(dropped.load(Ordering::SeqCst));
+    assert_eq!(
+        while_host_setup_owner(active, async {
+            panic!("revoked work started");
+        })
+        .await,
+        Err(Code::UNAUTHORIZED)
+    );
+}
+
 fn native_owner_hash(token: &owner::Session) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(token.token.as_bytes()))
@@ -2623,6 +2700,7 @@ async fn vault_status(
 #[cfg(feature = "vault")]
 async fn vault_edit(
     State(app): State<App>,
+    headers: axum::http::HeaderMap,
     Extension(session): Extension<VaultSession>,
     request: Result<Json<vault::Command>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<vault::Snapshot>, Response> {
@@ -2639,6 +2717,106 @@ async fn vault_edit(
         .clone()
         .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS.into_response())?;
+    if let vault::Command::PrepareHost {
+        machine,
+        revision,
+        credential_revision,
+        host_fingerprint,
+        setup_key,
+        packages,
+        workboard_service,
+        docker,
+    } = request
+    {
+        let _permit = permit;
+        native_owner(&app, &headers).map_err(IntoResponse::into_response)?;
+        let host = app
+            .fleet
+            .machine
+            .iter()
+            .find(|m| m.id == machine)
+            .ok_or_else(|| Code::BAD_REQUEST.into_response())?;
+        let target = host
+            .vault_ssh
+            .as_ref()
+            .filter(|t| {
+                t.user != "root" && t.parsed_host_fingerprint().as_ref() == Some(&host_fingerprint)
+            })
+            .ok_or_else(|| Code::BAD_REQUEST.into_response())?;
+        let worker = app.clone();
+        let node = machine.clone();
+        let pin = target.clone();
+        let (lease, public) = tokio::task::spawn_blocking(move || {
+            worker.vault.setup_lease(
+                session.0,
+                &node,
+                &pin,
+                revision,
+                credential_revision,
+                setup_key,
+            )
+        })
+        .await
+        .map_err(|_| Code::INTERNAL_SERVER_ERROR.into_response())?
+        .map_err(vault_edit_error)?;
+        let expected: Vec<_> = packages
+            .iter()
+            .copied()
+            .filter(|p| crate::host_setup::observe_binary(*p))
+            .map(|p| serde_json::json!(p))
+            .collect();
+        let mut revoked = lease.revoke.clone();
+        let owner_active = || native_owner(&app, &headers).is_ok();
+        let bundle = while_host_setup_owner(owner_active, async {
+            tokio::select! {
+                _ = revoked.changed() => Err(Code::LOCKED),
+                prepared = crate::host_setup::Bundle::prepare(&machine, public, packages, workboard_service, docker) =>
+                    prepared.map_err(|_| Code::FAILED_DEPENDENCY),
+            }
+        })
+        .await
+        .map_err(IntoResponse::into_response)?
+        .map_err(IntoResponse::into_response)?;
+        // Once dispatch begins, cancellation cannot promise remote rollback.
+        while_host_setup_owner(
+            owner_active,
+            vault::prepare_host(app.paths.state(), &machine, target, lease, bundle),
+        )
+        .await
+        .map_err(|_| Code::BAD_GATEWAY.into_response())?
+        .map_err(|_| Code::BAD_GATEWAY.into_response())?;
+        let reply = while_host_setup_owner(
+            owner_active,
+            host.call(
+                &app.paths,
+                app.access(session),
+                NodeRequest::Inventory {
+                    node: machine.clone(),
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Code::GATEWAY_TIMEOUT.into_response())?
+        .map_err(|_| Code::GATEWAY_TIMEOUT.into_response())?;
+        if reply.resources.len() != expected.len()
+            || !reply.resources.iter().all(|r| {
+                r.actions.is_empty()
+                    && r.unit.as_deref()
+                        == (workboard_service && r.id == "workboard")
+                            .then_some(crate::host_setup::WORKBOARD_UNIT)
+                    && expected
+                        .iter()
+                        .any(|name| name == &r.id && name == &serde_json::json!(r.kind))
+            })
+        {
+            return Err(Code::GATEWAY_TIMEOUT.into_response());
+        }
+        return app
+            .vault
+            .snapshot(session.0, &app.fleet)
+            .map(Json)
+            .map_err(vault_edit_error);
+    }
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         app.vault

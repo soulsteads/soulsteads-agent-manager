@@ -55,7 +55,7 @@ mod ssh;
 #[cfg(feature = "vault")]
 pub(crate) use enabled::{Command, Error, Vault};
 #[cfg(feature = "vault")]
-pub(crate) use ssh::exchange as ssh_exchange;
+pub(crate) use ssh::{exchange as ssh_exchange, prepare as prepare_host};
 
 #[cfg(not(feature = "vault"))]
 pub(crate) struct Vault;

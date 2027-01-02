@@ -2191,7 +2191,7 @@
       editor.append(labelField(input, caption));
       return input;
     };
-    modal.append(title, text("Use the hostname or IP of a machine you administer. Set up its restricted Manager helper before enrolling it. Create a dedicated SSH key on the Manager host, add its private half to Vault, and authorize only its public half on the remote host."),
+    modal.append(title, text("Use the hostname or IP of a machine you administer. For a new Linux machine, save the trusted host key, generate a dedicated SSH key in Vault, approve its binding and choose Prepare host. You can also use a helper you set up separately."),
       box("row", (() => {
         const guide = el("a", "Remote helper setup ↗");
         guide.href = "https://github.com/soulsteads/soulsteads-agent-manager/blob/main/docs/operations.md#additional-machines";

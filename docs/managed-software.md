@@ -29,6 +29,8 @@ Use **Latest release** to check current stable versions and assets; the separate
 
 ## Use the same controls over Vault SSH
 
+For a new matching Linux host, [prepare the helper and choose packages in Vault](vault.md#prepare-a-new-linux-host). Manager downloads and checks the selected archives and creates limited installation grants. Then select that machine in **Software**. The checks and confirmations below also work when the owner stages the archives manually.
+
 1. For each remote machine, [bind a key in Vault](vault.md#approve-an-ssh-credential-for-a-machine).
 2. Verify the host fingerprint with its owner and restrict the authorized key to Manager’s node helper.
 3. Unlock Vault in the calling browser tab and open **Software**.

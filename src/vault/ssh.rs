@@ -47,6 +47,41 @@ pub(crate) async fn exchange(
         .vault
         .ssh(access.session, machine, target)
         .map_err(SshRefusal::from)?;
+    run(root, machine, target, lease, Task::Rpc(request), budget).await
+}
+
+enum Task {
+    Rpc(Request),
+    Install(crate::host_setup::Bundle),
+}
+
+pub(crate) async fn prepare(
+    root: &Path,
+    machine: &str,
+    target: &SshTarget,
+    lease: super::enabled::SshLease,
+    bundle: crate::host_setup::Bundle,
+) -> Result<()> {
+    run(
+        root,
+        machine,
+        target,
+        lease,
+        Task::Install(bundle),
+        Duration::from_secs(180),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn run(
+    root: &Path,
+    machine: &str,
+    target: &SshTarget,
+    lease: super::enabled::SshLease,
+    task: Task,
+    budget: Duration,
+) -> Result<Vec<u8>> {
     let mut revoke = lease.revoke;
     let active = revoke.clone();
     let attempted = AtomicBool::new(false);
@@ -108,7 +143,10 @@ pub(crate) async fn exchange(
                 .arg(target.port.to_string())
                 .arg("--")
                 .arg(&target.host)
-                .arg("soulsteads-manager-node");
+                .arg(match &task {
+                    Task::Rpc(_) => "soulsteads-manager-node",
+                    Task::Install(_) => crate::host_setup::INSTALL,
+                });
             watch_parent(&mut ssh);
             if active.has_changed().is_err() {
                 return Err(SshRefusal::Locked.into());
@@ -116,7 +154,10 @@ pub(crate) async fn exchange(
             let child = spawn_exchange(&mut ssh).map_err(|_| SshRefusal::Unavailable)?;
             // After launch, a failed exchange can leave the remote effect uncertain.
             attempted.store(true, Ordering::Relaxed);
-            exchange_child(child, request, budget).await
+            match task {
+                Task::Rpc(request) => exchange_child(child, request, budget).await,
+                Task::Install(bundle) => bundle.send(child).await,
+            }
         }
         .await;
         drop(lifeline);

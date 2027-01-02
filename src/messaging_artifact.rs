@@ -47,7 +47,7 @@ impl NativeProduct {
     }
 
     #[cfg(target_os = "linux")]
-    fn binary(self) -> &'static str {
+    pub(crate) fn binary(self) -> &'static str {
         match self {
             Self::Messaging => "soulsteads-messaging",
             Self::Workboard => "soulsteads-workboard",
@@ -498,11 +498,11 @@ pub(crate) fn is_pinned_product(product: NativeProduct, digest: &str) -> bool {
 
 #[derive(Serialize)]
 pub(crate) struct CatalogAsset {
-    architecture: &'static str,
-    asset: &'static str,
-    sha256: &'static str,
-    bytes: u64,
-    url: String,
+    pub(crate) architecture: &'static str,
+    pub(crate) asset: &'static str,
+    pub(crate) sha256: &'static str,
+    pub(crate) bytes: u64,
+    pub(crate) url: String,
 }
 
 pub(crate) fn catalog(product: NativeProduct) -> Vec<CatalogAsset> {

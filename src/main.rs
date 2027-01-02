@@ -35,6 +35,8 @@ mod hermes;
 mod hermes_plugins;
 mod hermes_skillstore_plugin;
 mod hindsight;
+#[cfg(feature = "vault")]
+mod host_setup;
 mod identity;
 mod journal;
 mod manager_preferences;
@@ -248,6 +250,9 @@ enum Command {
     },
     /// Read a single request on stdin, using only local grants.
     Node { config: PathBuf },
+    /// Receive a verified SSH helper installation from Manager on stdin.
+    #[cfg(feature = "vault")]
+    InstallSshHelper,
     /// Validate an existing machine policy without starting or controlling a service.
     CheckPolicy {
         node: String,
@@ -1034,6 +1039,8 @@ async fn main() -> Result<()> {
             );
         }
         Command::Serve { root, port } => web::serve(root, port).await?,
+        #[cfg(feature = "vault")]
+        Command::InstallSshHelper => host_setup::receive()?,
         Command::Node { config } => {
             let mut bytes = Vec::new();
             let limit = skillstore_backup::MAX_REQUEST;

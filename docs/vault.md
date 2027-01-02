@@ -64,10 +64,47 @@ browser navigation.
 
 ## Add a machine from the console
 
-1. On a machine you administer, set up the [restricted node helper](operations.md#additional-machines). Record its policy ID, SSH username and port, and get its **host public key** from a trusted console or operator. That host key is different from your SSH login key.
-2. Unlock **Vault**, then open **Machines → Add machine**. Enter the hostname or IP, the policy ID, and the connection details. Review the host public key before saving.
-3. The machine appears immediately. Manager waits for binding approval before contacting it.
-4. Choose **Open Vault** in the confirmation dialog or on the new machine. In **Add credential**, store the SSH login **private** key (or reuse a Vault credential), then under **SSH bindings** review and approve it for that machine. Authorize the matching login public key on the remote host using the restricted helper command.
+### Prepare a new Linux host
+
+**Do not use this preview on a live host.** Independent qualification of owner-session revocation, concurrent authorization-file changes, interruption recovery and distributed-helper provenance is still outstanding. A successful quick preflight is not proof of those properties.
+
+Use a private Manager console with Vault enabled. The host needs a reachable SSH server, a non-root account you administer with a private home directory and an existing key-based login. Obtain the server’s **host public key** from its trusted console or owner. Check its fingerprint independently. Your **login private key** authenticates you to the account. Do not put it in the host public key field.
+
+1. Unlock **Vault**. Open **Machines → Add machine**, choose a machine ID, enter the host, account, SSH port and verified host key, then save. The machine appears immediately.
+2. Choose **Open Vault → Add credential**. Give the credential a name and select **Generate a dedicated SSH key**. Manager stores the new Ed25519 private key in Vault.
+3. Choose **Review binding** for the new machine. Check the SSH identity, host fingerprint and dedicated credential before approving. The machine can appear offline until its helper is installed.
+4. Choose **Prepare host** on that binding. Check the helper version and both fingerprints. Expand **Stage optional packages** to select releases for this installation. Each selection permits an installation into a new versioned directory. Leave the list empty for inventory only.
+5. Paste the existing login key into the masked setup field. This requires an unencrypted OpenSSH private key. Prefer a temporary setup login key. Manager uses this key only for setup and does not store it in Vault. Confirm **Install restricted helper**.
+6. Look for **Restricted SSH inventory verified** and refresh **Machines**. The normal connection now uses the dedicated key. If you authorized a temporary login key, the host owner can remove that key after checking access.
+7. In **Software**, select the machine, check each staged package, review its destination, confirm once, then check the receipt again. Messaging, Workboard, Router, Harness, Gateway and Forge also report binary presence after a refresh. ACP and Computer use the package receipt. Configuration and service startup are separate.
+
+The console copies its running Linux executable, so the target must support the same CPU architecture and runtime libraries. The console needs OpenSSH tools and, for packages, HTTPS access to the pinned GitHub releases through `/usr/bin/curl`. The remote account needs a standard Linux shell, coreutils and an executable home filesystem. Use an owner-only `.ssh` directory and `authorized_keys` file. The home path must contain only letters, digits, slashes, underscores, dots and hyphens.
+
+### Discover Docker containers
+
+During **Prepare host**, set **Docker discovery** to **Rootless** for the remote account’s `/run/user/<uid>/docker.sock` or **System** for `/run/docker.sock`. Leave it **Off** to skip Docker. Only select an engine that the account is already trusted to access. The helper uses the remote account’s UID and grants observation only.
+
+After setup, open **Containers** and select the machine. Check **Machine coverage** for the engine status. A verified SSH connection alone does not establish Docker availability. The inventory includes stopped containers. Lifecycle actions need separate grants on the owning host.
+
+### Prepare the Workboard dashboard
+
+If the account uses systemd user services, select **Workboard** and **Prepare a Workboard user service** during initial setup. Manager writes `~/.config/systemd/user/soulsteads-managed-workboard.service`. The unit uses the selected release, listens on `127.0.0.1:7878` and requires an existing board at `~/.soulsteads-node/workboard/workboard.sqlite3`. Keep the option off if you already use a different board, port or service.
+
+Install the package in **Software**. The host owner still needs to initialize that database with Workboard, retain the initial key and start the unit through their user service manager. Manager observes the unit and port. A listening port alone cannot identify the application. Preparing the unit never creates a board, issues keys, enables the service or starts it.
+
+### Recover an interrupted setup
+
+An interrupted setup has an uncertain outcome. If `~/.soulsteads-node/authorization.pending` exists, setup refuses another attempt. The host owner should compare its proposed line with `~/.ssh/authorized_keys`, reconcile any incomplete line while preserving unrelated edits and remove the marker only after confirming the intended state. The append lock is advisory. Pause other editors during recovery.
+
+For the disposable host test, supply `MANAGER_HELPER_SHA256` from the reviewed build manifest separately from `MANAGER_BIN`. The test checks both the local binary and installed helper against that digest. The transfer checksum alone establishes no build provenance.
+
+Do not retry automatically or assume that a failed response means no changes occurred. Concurrent authorization-file edits, preservation of unrelated entries after interruption, and retry safety have not yet been independently qualified. Keep this preview out of live-host use until those checks pass. A failed transfer can leave verified archives under `~/.soulsteads-node/archives`. The dedicated login is authorized only after the helper and policy are published.
+
+The account holds one setup under `~/.soulsteads-node`. Its `manager` executable reads the private `node.toml` policy. Its dedicated public key in `~/.ssh/authorized_keys` is restricted to that command. There are no service control grants. Revoking a binding in Vault ends Manager’s access. To retire the login on the host, remove its matching restricted entry there as well. Preserve other login keys.
+
+### Use a previously prepared helper
+
+If the host owner already configured the [restricted node helper](operations.md#additional-machines), use its existing machine ID and verified host key. In Vault add or select the dedicated SSH credential whose public half the owner authorized. Approve the binding and check **Machines**. Skip **Prepare host**.
 
 The hostname or IP identifies the machine in the console; the stable ID still links its policies and receipts. Manager never uses ordinary SSH identities as a fallback for these enrollments. Browser enrollments are saved separately in the private Manager state directory as `enrolled-machines.json`; include it with the fleet configuration backup. It stores only connection details and **public** host pins. Private keys are only in the encrypted Vault, not in enrollment records. Remove an enrollment from that file while Manager is stopped (keep a backup), then revoke the separate binding in Vault.
 

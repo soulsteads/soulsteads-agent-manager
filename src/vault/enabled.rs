@@ -92,6 +92,21 @@ pub(crate) enum Command {
         label: String,
         secret: Secret,
     },
+    GenerateSsh {
+        label: String,
+    },
+    PrepareHost {
+        machine: String,
+        revision: Uuid,
+        credential_revision: Uuid,
+        host_fingerprint: String,
+        setup_key: Secret,
+        packages: Vec<crate::messaging_artifact::NativeProduct>,
+        #[serde(default)]
+        workboard_service: bool,
+        #[serde(default)]
+        docker: Option<crate::host_setup::DockerSocket>,
+    },
     Rotate {
         id: Uuid,
         revision: Uuid,
@@ -159,6 +174,10 @@ pub(crate) struct Target {
     user: Option<String>,
     port: Option<u16>,
     host_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    helper_version: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    packages: Vec<(crate::messaging_artifact::NativeProduct, &'static str)>,
     credential_id: Option<String>,
     revision: Option<String>,
     policy_changed: bool,
@@ -385,6 +404,8 @@ impl Vault {
                     host: Some(target.host.clone()),
                     port: Some(target.port),
                     user: Some(target.user.clone()),
+                    packages: crate::host_setup::packages(),
+                    helper_version: cfg!(target_os = "linux").then_some(crate::host_setup::VERSION),
                     host_fingerprint: Some(target.host_fingerprint().ok_or(Error::Fault)?),
                     credential_id: row.as_ref().map(|binding| binding.id.clone()),
                     revision: row.map(|binding| binding.revision),
@@ -398,6 +419,8 @@ impl Vault {
                     host: None,
                     port: None,
                     user: None,
+                    helper_version: None,
+                    packages: vec![],
                     host_fingerprint: None,
                     credential_id: Some(grant.id),
                     revision: Some(grant.revision),
@@ -513,6 +536,22 @@ impl Vault {
             Self::allowed(&mut state, token)?;
         }
         let mut db = self.connection(false)?.ok_or(Error::Fault)?;
+        let operation = match operation {
+            Command::GenerateSsh { label } => {
+                let key =
+                    ssh_key::PrivateKey::random(&mut rand_core::OsRng, ssh_key::Algorithm::Ed25519)
+                        .map_err(|_| Error::Fault)?;
+                let pem = key
+                    .to_openssh(ssh_key::LineEnding::LF)
+                    .map_err(|_| Error::Fault)?;
+                Command::Add {
+                    label,
+                    kind: Kind::SshPrivateKey,
+                    secret: Secret(SecretString::from(pem.to_string())),
+                }
+            }
+            other => other,
+        };
         let prepared_key = match &operation {
             Command::Add { kind, secret, .. } => inspect_secret(*kind, secret)?,
             Command::Rotate {
@@ -683,6 +722,35 @@ impl Vault {
         let mut header = header.map_err(|_| Error::Rejected)?;
         header.set_sensitive(true);
         Ok(header)
+    }
+
+    pub(crate) fn setup_lease(
+        &self,
+        token: Option<Uuid>,
+        machine: &str,
+        target: &SshTarget,
+        revision: Uuid,
+        credential_revision: Uuid,
+        setup_key: Secret,
+    ) -> Result<(SshLease, String)> {
+        let mut lease = self.ssh(token, machine, target)?;
+        let db = self.connection(false)?.ok_or(Error::Missing)?;
+        let grant = binding(&db, machine)?.ok_or(Error::Missing)?;
+        if grant.revision != revision.to_string() || grant.target != target.digest(machine) {
+            return Err(Error::Conflict);
+        }
+        record(
+            &db,
+            Uuid::parse_str(&grant.id).map_err(|_| Error::Fault)?,
+            credential_revision,
+        )?;
+        let setup = inspect_secret(Kind::SshPrivateKey, &setup_key)?.ok_or(Error::Invalid)?;
+        if setup.public == lease.public_key {
+            return Err(Error::Invalid);
+        }
+        let dedicated = std::mem::replace(&mut lease.public_key, setup.public);
+        lease.key = setup_key.0;
+        Ok((lease, dedicated))
     }
 
     pub fn ssh(&self, token: Option<Uuid>, machine: &str, target: &SshTarget) -> Result<SshLease> {
