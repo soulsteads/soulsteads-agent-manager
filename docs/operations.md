@@ -585,7 +585,19 @@ Run the same command with `desktop` after the filename to check only the
 desktop transport across complete browser process restarts. The test uses a
 temporary profile and checks browser isolation and stale windows.
 
-With Playwright available to Node and Chromium installed, set `CHROMIUM`, `MANAGER_BIN`, `MESSAGING_BIN` and `ACP_BIN` to absolute executable paths, then `node tests/browser.cjs`. Use Messaging's `soulsteads-messaging` and `acp-fixture` binaries from the same checkout (`cargo build --locked --no-default-features --bin soulsteads-messaging --bin acp-fixture`). This exercises the real browser chat and WebSocket against a disposable test backend, not a live agent. Run from a private scratch working directory on Linux for browser temporary files.
+To verify Manager’s handoff to Private Workspace on Linux, install Chromium
+and make Playwright available to Node. Build Manager with `cargo build --locked`.
+In the Messaging checkout, build both binaries together with
+`cargo build --locked --no-default-features --bin soulsteads-messaging --bin acp-fixture`.
+Set `CHROMIUM`, `MANAGER_BIN`, `MESSAGING_BIN` and `ACP_BIN` to the absolute
+paths of Chromium, Manager, Messaging and the ACP fixture. Run
+`node /absolute/path/to/soulsteads-agent-manager/tests/browser.cjs` from a
+private scratch directory.
+
+The browser opens Workspace in a new tab, signs in separately and sends a
+message to the local ACP fixture. Expect one reply after reload and a PASS
+line covering the native check, activity, layouts and sign-out. Both services
+use disposable state.
 
 Run `node tests/restart-follow-up.cjs` with Playwright and the built Manager to check the restart confirmation and follow-up at desktop and mobile widths. Set `MANAGER_BIN` if not using the debug build; optionally set `CHROMIUM_BIN` to a local Chromium. Test responses are simulated; no systemd unit is touched.
 

@@ -1,6 +1,6 @@
 // Optional integration test: pass the actual Messaging and ACP fixture binaries.
 const { chromium } = require("playwright");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { once } = require("node:events");
@@ -27,13 +27,29 @@ async function test() {
   socket.close();
   await once(socket, "close");
   const origin = `http://127.0.0.1:${port}`;
+  const directory = path.join(root, "workspace");
+  const stateDir = path.join(root, "state");
+  for (const dir of [directory, stateDir, path.join(stateDir, "atlas")])
+    fs.mkdirSync(dir, { mode: 0o700 });
+  const workspaceKey = execFileSync(
+    process.env.MESSAGING_BIN,
+    ["workspace", "issue-key", "--directory", directory],
+    { cwd: root, env: { HOME: root }, encoding: "utf8" },
+  ).trim();
   write(
     "chat.json",
     JSON.stringify({
-      rateLimitSeconds: 0,
-      sessionStorePath: path.join(root, "sessions.json"),
-      acp: { command: process.env.ACP_BIN, args: [] },
-      web: { enabled: true, host: "127.0.0.1", port, allowedOrigins: [origin] },
+      stateDir,
+      agents: [{
+        id: "atlas",
+        config: {
+          rateLimitSeconds: 0,
+          acp: { command: process.env.ACP_BIN, args: ["--echo-prompt"] },
+        },
+      }],
+      privateWorkspace: {
+        directory, owner: "fixture", origin, browserLogin: true, agents: ["atlas"],
+      },
     }),
   );
   const msg = start(process.env.MESSAGING_BIN, [
@@ -43,15 +59,17 @@ async function test() {
   ]);
   msg.stdout.resume();
   for (let i = 0; i < 40; i++) {
-    if ((await fetch(origin + "/health").catch(() => null))?.ok) break;
+    if ((await fetch(origin + "/login").catch(() => null))?.ok) break;
     assert.equal(msg.exitCode, null);
     await new Promise((r) => setTimeout(r, 100));
   }
-  assert.equal((await fetch(origin + "/chat")).status, 200);
+  assert.equal((await fetch(origin + "/login")).status, 200);
   const key = randomBytes(32).toString("hex");
-  write("key", key);
+  const managerRoot = path.join(root, "manager");
+  fs.mkdirSync(managerRoot, { mode: 0o700 });
+  write("manager/key", key);
   write(
-    "node.toml",
+    "manager/node.toml",
     `id='studio'
 [[resource]]
 id='chat'
@@ -63,46 +81,44 @@ cli='${process.env.MESSAGING_BIN}'
 `,
   );
   write(
-    "fleet.toml",
+    "manager/fleet.toml",
     `[[machine]]
 id='studio'
-local='${root}/node.toml'
+local='${managerRoot}/node.toml'
 [[app]]
 node='studio'
 resource='chat'
 name='Agent Chat'
-url='${origin}/chat'
-embed=true
+url='${origin}/'
+embed=false
 `,
   );
   const manager = start(process.env.MANAGER_BIN, [
     "serve",
-    root,
+    managerRoot,
     "--port",
     "0",
   ]);
-  const url = (await once(manager.stdout, "data"))[0].toString().trim();
+  const [address] = await once(manager.stdout, "data", { signal: AbortSignal.timeout(7000) });
+  const url = address.toString().trim();
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM,
     chromiumSandbox: true,
     env: { HOME: root, PATH: "/usr/bin:/bin", TMPDIR: "/proc/self/cwd" },
   });
   try {
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     page.setDefaultTimeout(7000);
-    const problems = [],
-      frames = [];
-    page.on("pageerror", (e) => problems.push(e.message));
-    page.on("request", (req) => {
+    const problems = [];
+    context.on("weberror", (e) => problems.push(e.error().message));
+    context.on("request", (req) => {
       if (
-        req.url().includes(key) ||
+        req.url().includes(key) || req.url().includes(workspaceKey) ||
         (!req.url().startsWith(url + "/api/") && req.headers().authorization)
       )
         problems.push("unexpected credential");
     });
-    page.on("websocket", (ws) =>
-      ws.on("framereceived", (f) => frames.push(JSON.parse(f.payload))),
-    );
     const button = (name) => page.getByRole("button", { name, exact: true });
     assert.equal((await page.goto(url)).status(), 200);
     assert.equal(
@@ -125,16 +141,23 @@ embed=true
     await button("Agents").click();
     await page.getByText("atlas", { exact: true }).first().waitFor();
     await button("Applications").click();
-    await button("Open Agent Chat").click();
-    const chat = page.frameLocator("iframe");
-    await chat.getByText("Online", { exact: true }).first().waitFor();
-    await chat.getByLabel("Message", { exact: true }).fill("hello");
-    await chat.getByLabel("Send message", { exact: true }).click();
-    for (let i = 0; i < 60 && !frames.some((f) => f.type === "done"); i++)
-      await page.waitForTimeout(100);
-    assert(frames.some((f) => f.type === "chunk" && f.text));
-    assert(frames.some((f) => f.type === "done"));
-    await button("Close app").click();
+    const [chat] = await Promise.all([
+      context.waitForEvent("page", { timeout: 7000 }),
+      page.getByRole("link", { name: /Open Agent Chat/ }).click(),
+    ]);
+    chat.setDefaultTimeout(10000);
+    await chat.getByLabel("Workspace access key").waitFor();
+    assert.equal(new URL(chat.url()).origin, origin);
+    await chat.getByLabel("Workspace access key").fill(workspaceKey);
+    await chat.getByRole("button", { name: "Sign in", exact: true }).click();
+    await chat.getByLabel("Message", { exact: true }).fill("hello from Manager");
+    await chat.getByRole("button", { name: "Send message", exact: true }).click();
+    const reply = chat.locator("#transcript .chat-agent .message");
+    await reply.filter({ hasText: "hello from Manager" }).waitFor();
+    await chat.reload();
+    await reply.filter({ hasText: "hello from Manager" }).waitFor();
+    assert.equal(await reply.count(), 1);
+    await chat.close();
     await button("Services").click();
     await button("Check").click();
     await button("Confirm check").click();
@@ -250,7 +273,7 @@ embed=true
     );
     assert.deepEqual(problems, []);
     console.log(
-      "PASS: Manager → Messaging /chat → WebSocket → ACP fixture, native check, activity, layouts, logout",
+      "PASS: Manager → Private Workspace → ACP reply and reload, native check, activity, layouts, logout",
     );
   } finally {
     await browser.close();
